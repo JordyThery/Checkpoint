@@ -261,6 +261,7 @@ struct PartialWriteTests {
         let report = try AppleHarness.device("A")
         harness.model.reports = [report]
         #expect(await message { try await harness.model.setMDMServer(reports: [report], to: "S1") } != nil)
+        await harness.model.backgroundRefresh?.value
         let posted = try #require(harness.server.requests.firstIndex { $0.path == "/v1/orgDeviceActivities" && $0.method == "POST" })
         #expect(harness.server.requests[posted...].contains { Self.readsDevice($0, "A") }, "the row was read again")
     }
@@ -282,6 +283,7 @@ struct PartialWriteTests {
         let reports = try [AppleHarness.device("A", server: "S1"), AppleHarness.device("B", server: "S2")]
         harness.model.reports = reports
         let text = try #require(await message { try await harness.model.setMDMServer(reports: reports, to: nil) })
+        await harness.model.backgroundRefresh?.value
         #expect(text.hasPrefix("Unassigned 2 devices from their MDM server."))
         #expect(text.contains("1 of 2 devices weren’t sent"))
         #expect(harness.server.requests.contains { $0.path == "/v1/orgDeviceActivities/ACT-1" }, "the first was followed")
@@ -602,6 +604,7 @@ struct ReviewFixTests {
         let reports = try serials.map { try AppleHarness.device($0) }
         harness.model.reports = reports
         try await harness.model.setMDMServer(reports: reports, to: "S1")
+        await harness.model.backgroundRefresh?.value
         let posted = try #require(server.requests.firstIndex { $0.path == "/v1/orgDeviceActivities" && $0.method == "POST" })
         let after = server.requests[posted...]
         #expect(!after.contains { $0.path == "/v1/orgDevices" && $0.queryValue("filter[serialNumber]") == nil },

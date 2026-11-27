@@ -14,6 +14,10 @@ struct TypedConfirmation: Identifiable {
     let id = UUID()
     let confirmation: MDMCommand.Confirmation
     let action: Action
+    /// The devices the confirmation was built from, as they were when it was
+    /// asked: the action goes to these, not to the selection at the moment
+    /// it is confirmed.
+    let reports: [DeviceReport]
 }
 
 /// Removing records, confirmed by JTKit's rules: the
@@ -164,14 +168,37 @@ extension LookupModel {
         }
     }
 
-    /// Sends the write.
-    func perform(_ write: AppleWrite, reports: [DeviceReport]) async throws {
+    /// Sends the write, only with the approval of its confirmation and only
+    /// to the devices it counted. `reports` are the ones the confirmation was
+    /// built from, kept by the screen when it asked: rows that load or
+    /// change while it is open never join the write.
+    ///
+    /// - Parameter approval: the answered `appleConfirmation(_:reports:)`.
+    func perform(_ write: AppleWrite, reports: [DeviceReport],
+                 approval: MDMCommand.Confirmation.Approval?) async throws {
+        let receiving = appleTargets(write, reports: reports)
+        try Self.checkAppleApproval(approval, count: receiving.count)
         switch write {
-        case .setServer(let server): try await setMDMServer(reports: reports, to: server)
-        case .release: try await releaseFromABM(reports: reports)
-        case .scheduleMigration(let server, let deadline): try await scheduleMigration(reports: reports, to: server, deadline: deadline)
-        case .updateDeadline(let deadline): try await updateMigrationDeadline(reports: reports, deadline: deadline)
-        case .cancelMigration: try await cancelMigration(reports: reports)
+        case .setServer(let server): try await setMDMServer(reports: receiving, to: server)
+        case .release: try await releaseFromABM(reports: receiving)
+        case .scheduleMigration(let server, let deadline): try await scheduleMigration(reports: receiving, to: server, deadline: deadline)
+        case .updateDeadline(let deadline): try await updateMigrationDeadline(reports: receiving, deadline: deadline)
+        case .cancelMigration: try await cancelMigration(reports: receiving)
+        }
+    }
+
+    /// Refuses an Apple write without the approval of its confirmation, or
+    /// for another number of devices than it confirmed. An Apple write can't
+    /// be called back (Release can't be undone at all), so nothing is sent.
+    nonisolated static func checkAppleApproval(_ approval: MDMCommand.Confirmation.Approval?, count: Int) throws {
+        guard let approval else {
+            throw ActionError(message: "This action needs a confirmation first. Nothing was sent.")
+        }
+        guard approval.command == nil else {
+            throw ActionError(message: "The confirmation was for another action. Nothing was sent.")
+        }
+        guard approval.deviceCount == count else {
+            throw ActionError(message: "The confirmation was for \(deviceCount(approval.deviceCount)), not \(deviceCount(count)). Nothing was sent.")
         }
     }
 }

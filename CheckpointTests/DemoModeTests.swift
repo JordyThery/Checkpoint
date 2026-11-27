@@ -175,6 +175,7 @@ struct DemoModeTests {
         let iPad = DemoWorld.unassigned[0]
         await model.lookUp(serialsText: iPad.serial)
         try await model.setMDMServer(reports: [try harness.report(iPad)], to: DemoWorld.jamfProServerID)
+        await model.backgroundRefresh?.value
         #expect(model.settings.demo.appleBusinessServer.assignedServer(serial: iPad.serial) == DemoWorld.jamfProServerID)
         #expect(try harness.report(iPad).abm.value?.mdmServerName == "Contoso Jamf Pro")
         let entry = try #require(model.log.entries.last { $0.category == "Action" })

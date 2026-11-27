@@ -164,6 +164,11 @@ struct DeviceDetailView: View {
         }
     }
 
+    /// The actions are dimmed while a lookup or the refresh after an Apple
+    /// write runs: the rows they act on are still changing. The status bar
+    /// shows the progress.
+    private var actionsDimmed: Bool { model.isLoading }
+
     /// The MDM section is titled for the record's product once there is a
     /// record, and for the scope before there is one.
     private var mdmSectionTitle: String {
@@ -198,6 +203,7 @@ struct DeviceDetailView: View {
             Section(model.abmKind.label) { abmContent }
             if let info = report.abm.value, !info.isReleased {
                 Section { abmActions(info) }
+                    .disabled(actionsDimmed)
             }
             if let verdict = report.mdmVerdict, let summary = verdict.summary {
                 Section("Finding") {
@@ -216,10 +222,13 @@ struct DeviceDetailView: View {
             // Apple actions above are the ones that apply.
             if let info = report.mdm.value, !info.managedByApple {
                 Section { mdmActions(info) }
+                    .disabled(actionsDimmed)
                 if !localAdmins.isEmpty {
                     Section("Managed Local Administrator Accounts") { localAdminRows }
+                        .disabled(actionsDimmed)
                 }
                 Section("MDM Commands") { commandButtons(info) }
+                    .disabled(actionsDimmed)
             }
             // Records beside the working one, each with the way out that
             // fits its product. This is where a stale record gets cleaned up
@@ -229,6 +238,7 @@ struct DeviceDetailView: View {
                 Section("Also on \(model.connection(for: info)?.displayName ?? "another connection")") {
                     otherRecordRows(info)
                 }
+                .disabled(actionsDimmed)
             }
         }
         .formStyle(.grouped)
@@ -242,7 +252,7 @@ struct DeviceDetailView: View {
         }
         .onAppear(perform: syncSelections)
         // The Device menu offers the same actions.
-        .focusedSceneValue(\.deviceActions, deviceMenu)
+        .focusedSceneValue(\.deviceActions, isWorking || actionsDimmed ? deviceMenu.dimmed : deviceMenu)
         // Keyed on resolution as well as the serial: a row selected while its
         // lookup is still running resolves without changing serial, and the
         // fetch must re-run once there is a record to fetch detail for.
@@ -424,7 +434,9 @@ struct DeviceDetailView: View {
         case .applyMDM, .unassignMDM, .release, .scheduleMigration, .updateDeadline, .cancelMigration:
             if let write = pendingAppleWrite, let confirmation = appleDialog {
                 Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
-                    run { try await model.perform(write, reports: [report]) }
+                    let approval = try? confirmation.approve()
+                    let asked = report
+                    run { try await model.perform(write, reports: [asked], approval: approval) }
                 }
             }
         case .applyPrestage:
@@ -1487,7 +1499,7 @@ struct DeviceDetailView: View {
     private func requestCommand(_ command: MDMCommand) {
         guard let confirmation = model.commandConfirmation(command, reports: [report]) else { return }
         if confirmation.needsTyping {
-            typed = TypedConfirmation(confirmation: confirmation, action: .command(command))
+            typed = TypedConfirmation(confirmation: confirmation, action: .command(command), reports: [report])
         } else {
             pending = .command(command)
         }

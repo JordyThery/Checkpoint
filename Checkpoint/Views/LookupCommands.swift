@@ -72,6 +72,15 @@ struct DeviceMenuItem: Identifiable {
 struct DeviceActions {
     var apple: [DeviceMenuItem] = []
     var commands: [DeviceMenuItem] = []
+
+    /// The same items, all dimmed: while an action runs, or while a lookup
+    /// or a refresh is still changing the rows they act on.
+    var dimmed: DeviceActions {
+        func off(_ items: [DeviceMenuItem]) -> [DeviceMenuItem] {
+            items.map { DeviceMenuItem(id: $0.id, title: $0.title, isDestructive: $0.isDestructive, action: nil) }
+        }
+        return DeviceActions(apple: off(apple), commands: off(commands))
+    }
 }
 
 /// Open the selected records in their product's web interface.

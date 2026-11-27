@@ -735,12 +735,15 @@ final class LookupModel {
 
     /// Runs Apple writes and logs one Action entry with what Apple made of
     /// them: done; a warning when Apple is still processing or gave no
-    /// answer to follow; a failure, also shown, when Apple reports the job
-    /// failed, partly failed or stopped.
+    /// answer to follow, or when Stop ended the watching after Apple had the
+    /// write; a failure, also shown, when Apple reports the job failed,
+    /// partly failed or stopped.
     ///
     /// Whatever the outcome, once a write may have reached Apple the
     /// organization's snapshot is discarded and `rows` are read again, so a
     /// partial result shows in the table rather than the state from before.
+    /// The action ends when Apple's part is done; the rows are read in the
+    /// background, with the lookup's progress line (`refreshInBackground`).
     private func recordingActivity(
         _ org: ABMConfig,
         _ summary: String,
@@ -760,14 +763,68 @@ final class LookupModel {
             _ = logActivity(org, summary, serials: serials, outcomes: partial.outcomes, failedNote: notSent)
             failure = ActionError(message: ([summary + "."] + Self.sentences(partial.outcomes, org: org) + [notSent + "."])
                 .joined(separator: " "))
+        } catch let stopped as WatchStopped {
+            // Apple has the write: it isn't a failure, only its outcome
+            // wasn't followed to the end.
+            let note = "Stopped before Apple finished; Apple has the request, so check the devices in \(org.kind.service.portal)."
+            log.recordAction(([summary] + Self.sentences(stopped.outcomes, org: org) + [note]).joined(separator: " — "),
+                             failed: false, isWarning: true,
+                             service: service.label, connection: org.displayName, devices: serials)
+            failure = StoppedRun(sent: stopped.sent, notSent: serials.count - stopped.sent)
         } catch {
             recordAction(service, "\(summary) — \(describe(error))", serials: serials,
                          outcome: .failed, orgName: org.displayName)
             failure = error
         }
         invalidateSnapshot(for: org)
-        await refreshRows(rows)
+        refreshInBackground(rows)
         if let failure { throw failure }
+    }
+
+    /// Follows submitted Apple activities, in order. Stop during a watch
+    /// ends the watching, not the write: Apple already has it, so it is
+    /// reported as sent (`WatchStopped`), never as failed.
+    private func watch(_ activityIDs: [String?], with abm: ABMClient, sent: Int) async throws -> [ABM.ActivityOutcome] {
+        var outcomes: [ABM.ActivityOutcome] = []
+        for id in activityIDs {
+            do {
+                outcomes.append(try await abm.watch(activityID: id))
+            } catch where Stopping.isStop(error) {
+                throw WatchStopped(outcomes: outcomes, sent: sent)
+            }
+        }
+        return outcomes
+    }
+
+    /// Stop ended the watching of submitted Apple activities: `sent` devices
+    /// were sent, and the outcomes followed before it are kept.
+    private struct WatchStopped: Error {
+        let outcomes: [ABM.ActivityOutcome]
+        let sent: Int
+    }
+
+    /// The refresh after an Apple write, still running. Only one runs at a
+    /// time; tests wait for it.
+    private(set) var backgroundRefresh: Task<Void, Never>?
+
+    /// Reads `rows` again after the action has ended, with the lookup's
+    /// progress line in the status bar. Reading only the affected devices
+    /// can still take minutes at Apple's pace (two requests a device), and
+    /// the inspector shouldn't keep its spinner for that. While it runs the
+    /// inspectors' actions are dimmed, as during a lookup.
+    private func refreshInBackground(_ rows: [String]) {
+        let previous = backgroundRefresh
+        // Dimmed from the moment the action ends, not when the task starts.
+        isLoading = true
+        backgroundRefresh = Task {
+            await previous?.value
+            isLoading = true
+            completedLookups = 0
+            totalLookups = rows.count
+            await refreshRows(rows, countsProgress: true)
+            totalLookups = 0
+            isLoading = false
+        }
     }
 
     /// Some of an action's Apple activities were submitted before the next
@@ -1187,7 +1244,7 @@ final class LookupModel {
     /// The devices' records are read again; the servers' lists are reused
     /// from the lookup, since no action changes them. The one exception is
     /// PreStage scope, which `prestageScopeChanged` re-reads.
-    func refreshRows(_ serials: [String], prestageScopeChanged: Bool = false) async {
+    func refreshRows(_ serials: [String], prestageScopeChanged: Bool = false, countsProgress: Bool = false) async {
         // The organizations those devices were found in. A refresh after an
         // action need not search the others: nothing happened to them, and
         // re-reading one costs a minute of its quota.
@@ -1214,6 +1271,7 @@ final class LookupModel {
             reports[index].mdm = resolved.mdm
             reports[index].otherRecords = resolved.others
             reports[index].mdmVerdict = resolved.verdict
+            if countsProgress { completedLookups += 1 }
         }
     }
 
@@ -1249,11 +1307,11 @@ final class LookupModel {
     // MARK: Activity log phrasing
 
     /// "1 device" or "3 devices", so log summaries read as sentences.
-    static func deviceCount(_ count: Int) -> String {
+    nonisolated static func deviceCount(_ count: Int) -> String {
         "\(count) device\(count == 1 ? "" : "s")"
     }
 
-    static func deviceCount(_ serials: [String]) -> String { deviceCount(serials.count) }
+    nonisolated static func deviceCount(_ serials: [String]) -> String { deviceCount(serials.count) }
 
     /// Summarizes an action that reports per-device failures rather than
     /// throwing on the first one, so a partial result is not logged as either
@@ -1359,7 +1417,7 @@ final class LookupModel {
             serials: serials,
             refreshing: serials
         ) {
-            [try await abm.watch(activityID: try await abm.submitActivity(.release, serials: serials))]
+            try await watch([try await abm.submitActivity(.release, serials: serials)], with: abm, sent: serials.count)
         }
     }
 
@@ -1393,6 +1451,7 @@ final class LookupModel {
             var notSubmitted: (any Error)?
             if let serverID {
                 activityIDs.append(try await abm.submitActivity(.assign, serials: serials, mdmServerID: serverID))
+                sent = serials.count
             } else {
                 // One activity per current server. When one can't be
                 // submitted the rest aren't tried (a write is never pushed
@@ -1412,8 +1471,7 @@ final class LookupModel {
             // Apple applies activities asynchronously; watch them so the
             // refresh reads the new assignment, and the log says what Apple
             // made of each.
-            var outcomes: [ABM.ActivityOutcome] = []
-            for id in activityIDs { outcomes.append(try await abm.watch(activityID: id)) }
+            let outcomes = try await watch(activityIDs, with: abm, sent: sent)
             if let notSubmitted {
                 throw PartialSubmission(outcomes: outcomes, sent: sent, total: serials.count, error: notSubmitted)
             }
@@ -1489,7 +1547,7 @@ final class LookupModel {
                 migrationDeadline: deadline
             )
             // Apple applies activities asynchronously, so watch it before re-reading.
-            return [try await abm.watch(activityID: activityID)]
+            return try await watch([activityID], with: abm, sent: serials.count)
         }
     }
 
