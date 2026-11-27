@@ -124,8 +124,10 @@ struct DeviceReport: Identifiable, Sendable {
 extension MDMCommand {
     /// Commands offered for a device kind, in the order they are shown.
     ///
-    /// Shut Down is mobile only, because Jamf Pro has no computer privilege
-    /// for it. Remove MDM Profile is kept clear of Renew MDM Profile, whose
+    /// Restart and Shut Down are mobile only on Jamf Pro for now: Jamf Pro
+    /// has the computer privileges ("Send Computer Restart Command", "Send
+    /// Computer Shut Down Command"), but JTKit sends these two commands to
+    /// mobile devices only (see WATCHLIST.md). Remove MDM Profile is kept clear of Renew MDM Profile, whose
     /// name reads alike though only one of them is destructive.
     ///
     /// Jamf School has no computer/mobile split at all: one device resource
@@ -603,10 +605,10 @@ final class LookupModel {
     /// after an action reuses rather than re-reading the server's lists.
     private var lookupTargets: [UUID: MDMTargetContext] = [:]
 
-    /// Above this many devices, Apple Business is read in bulk rather than
-    /// one device at a time. Apple allows roughly twenty requests a minute
-    /// per organization, and a per-device lookup costs three of them, so the
-    /// whole organization becomes cheaper than about seven devices.
+    /// From this many devices, the Apple organization is read in full, after
+    /// the consent dialog, rather than device by device. Apple allows about
+    /// 18 requests a minute per organization and a device costs two
+    /// (assignment and AppleCare).
     static let snapshotThreshold = 15
 
     /// What the organization read is currently doing, for the progress text.
@@ -875,12 +877,6 @@ final class LookupModel {
         org.flatMap { mdmServersByOrg[$0.id] } ?? []
     }
 
-    /// The reference organization's services, for the single-organization
-    /// case and for resolving a name when no organization is in hand.
-    var mdmServers: [MDMServer] {
-        mdmServers(for: referenceABMOrg)
-    }
-
     /// Every service across the organizations in scope, for turning an ID
     /// into a name. Never for a picker: an ID belongs to one organization.
     private var allMDMServers: [MDMServer] {
@@ -1092,9 +1088,8 @@ final class LookupModel {
     /// The refusal for an action on such a record: the same sentence everywhere.
     static let removedConnectionMessage = "The connection this record came from is no longer configured. Look the device up again."
 
-    /// The refusal when the connection an action acts through has no saved
-    /// secret: the same sentence everywhere.
-    /// Why a connection has no client: its secret couldn't be read, or none is saved.
+    /// Why a connection has no client: its secret couldn’t be read, or none
+    /// is saved. The same sentence everywhere.
     func noSavedSecretMessage(_ connection: MDMConnection?) -> String {
         guard let connection else { return "No MDM connection is selected or configured." }
         return secretReadFailures[connection.id] ?? "\(connection.displayName) has no saved secret."
@@ -1240,12 +1235,9 @@ final class LookupModel {
         }
     }
 
-    /// Passes the row count so a refresh after a bulk change rebuilds the
-    /// organization snapshot instead of asking Apple per device, which the
-    /// request quota would stretch to hours. It asks no consent of its own:
-    /// rows of that many devices came from a lookup that read the
-    /// organization in full only after its consent dialog, and the refresh
-    /// reads only the organization the action changed.
+    /// Reads the affected devices again, with Apple's serial number filter,
+    /// whatever their number: reading an organization in full needs the
+    /// lookup's consent, so a refresh never does.
     ///
     /// The devices' records are read again; the servers' lists are reused
     /// from the lookup, since no action changes them. The one exception is
@@ -1253,7 +1245,7 @@ final class LookupModel {
     func refreshRows(_ serials: [String], prestageScopeChanged: Bool = false, countsProgress: Bool = false) async {
         // The organizations those devices were found in. A refresh after an
         // action need not search the others: nothing happened to them, and
-        // re-reading one costs a minute of its quota.
+        // each read spends that organization's per-minute limit.
         let affected = Set(serials.compactMap { serial in
             reports.first { $0.serial == serial }?.abm.value?.orgID
         })
@@ -1813,7 +1805,7 @@ final class LookupModel {
         return serials.sorted()
     }
 
-    /// The snapshot already held for the selected organization, without
+    /// The snapshot already held for this organization, without
     /// reading one.
     private func cachedSnapshot(for org: ABMConfig) -> ABMSnapshot? {
         abmSnapshots[org.id]
@@ -2599,9 +2591,9 @@ final class LookupModel {
     }
 
     /// Sends an MDM command to every selected device it applies to, through
-    /// JTKit (Jamf Pro, Jamf School, Intune). Returns
-    /// the number of devices it was sent to. One Action entry says how many
-    /// it reached and names every other device with the reason.
+    /// JTKit (Jamf Pro, Jamf School, Intune). Returns the number of devices
+    /// it was sent to. One Action entry says how many it reached and names
+    /// every other device with the reason.
     ///
     /// - Parameter approval: the answered `commandConfirmation(_:reports:)`,
     ///   which carries the PIN. A command that can't be undone or takes a PIN
@@ -2843,8 +2835,8 @@ final class LookupModel {
         let client: ABMClient
         var snapshot: ABMSnapshot?
         /// True when a snapshot was wanted and could not be read. The
-        /// per-device path is not a substitute for it: at three requests per
-        /// device against Apple's quota, a large lookup would crawl instead
+        /// per-device path is not a substitute for it: at two requests per
+        /// device against Apple's per-minute limit, a large lookup would crawl instead
         /// of saying plainly that the organization could not be read.
         var snapshotFailed = false
         /// Without a snapshot: the lookup's devices, read together with
@@ -2988,9 +2980,10 @@ final class LookupModel {
         // The threshold alone decides, however many organizations are in
         // scope. Below it, each organization is asked for the lookup's
         // devices together (Apple's serial number filter, 50 to a request),
-        // so a serial costs nothing in an organization that doesn't hold it,
-        // and two requests (its assignment and AppleCare) in the one that
-        // does. Reading an organization in full costs a request per thousand
+        // so an organization that doesn't hold a serial costs one request per
+        // fifty serials, plus one check when some aren't found (JTKit's
+        // `devices(serials:)`), and the one that does costs two more (its
+        // assignment and AppleCare). Reading an organization in full costs a request per thousand
         // devices plus one per device management service, which on a real
         // tenant is a few dozen and can cross Apple's per-minute quota on
         // its own.
@@ -3318,9 +3311,9 @@ final class LookupModel {
     /// Reads one organization for one serial.
     nonisolated private static func fetchABM(org: ABMOrgContext, serial: String, readsCoverage: Bool = true) async -> FetchState<ABMInfo> {
         // A wanted snapshot that failed is reported as a failure rather than
-        // worked around per device: three requests per serial against a
-        // twenty-a-minute quota turns a large lookup into a crawl, and the
-        // real answer is that the organization could not be read.
+        // worked around per device: two requests per serial against Apple's
+        // per-minute limit turns a large lookup into a crawl, and the real
+        // answer is that the organization could not be read.
         if org.snapshotFailed {
             return .failed("\(org.name) couldn’t be read.")
         }

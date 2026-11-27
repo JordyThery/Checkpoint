@@ -1369,7 +1369,7 @@ struct DeviceDetailView: View {
                 }
             }
         }
-        // Destructive action last, matching Release in the Apple Business block.
+        // Destructive action last, matching Release in the Apple block.
         Button(model.product(for: report).removeRecordAction, role: .destructive) { pending = .deleteRecord }
     }
 

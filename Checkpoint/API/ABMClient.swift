@@ -216,7 +216,7 @@ nonisolated final class ABMClient: Sendable {
     @discardableResult
     func submitActivity(_ type: ActivityType, serials: [String], mdmServerID: String? = nil,
                         migrationDeadline: Date? = nil) async throws -> String? {
-        try writeGuard.check("Apple \(type.rawValue), \(serials.count) device(s)")
+        try writeGuard.check("Apple \(type.rawValue), \(LookupModel.deviceCount(serials.count))")
         return try await client.submit(try ABM.Activity(type, serials: serials, serverID: mdmServerID, deadline: migrationDeadline))
     }
 
