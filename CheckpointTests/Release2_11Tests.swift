@@ -141,3 +141,35 @@ struct StoppedRecordRunTests {
         #expect(!harness.sent.contains { $0.path.hasSuffix("/computers-inventory-detail/3") })
     }
 }
+
+// MARK: - Smaller fixes (2.11.0)
+
+@Suite("2.11.0: smaller fixes")
+@MainActor
+struct SmallFixes211Tests {
+    @Test("A PreStage removal that fails part of the way says the rest weren't changed and nothing was added")
+    func prestageRemovalFails() async throws {
+        let server = readServer { request in
+            for id in ["1", "2", "3"] where request.path == "/api/v2/computer-prestages/\(id)/scope" && request.method == "GET" {
+                return .json(200, #"{"versionLock":3,"assignments":[]}"#)
+            }
+            if request.path == "/api/v2/computer-prestages/1/scope/delete-multiple" { return .json(200, "{}") }
+            if request.path == "/api/v2/computer-prestages/2/scope/delete-multiple" {
+                return .json(409, #"{"httpStatus":409,"errors":[{"code":"OPTIMISTIC_LOCK_FAILED","description":"Locked"}]}"#)
+            }
+            return nil
+        }
+        let harness = CommandHarness(server)
+        harness.model.mdmScope = .connection(SavedData.proClientID)
+        func mac(_ serial: String, id: String, prestage: String) -> DeviceReport {
+            var report = Devices.mac(serial, id: id)
+            report.mdm = .found({ var info = report.mdm.value!; info.prestageID = prestage; return info }())
+            return report
+        }
+        let reports = [mac("TESTSERIAL01", id: "1", prestage: "1"), mac("TESTSERIAL02", id: "2", prestage: "2")]
+        harness.model.reports = reports
+        let text = try #require(await message { try await harness.model.setPrestage(reports: reports, to: "3", kind: .computer) })
+        #expect(text.hasPrefix("Removed 1 of 2 devices from their PreStage; the rest weren’t changed and none were added to PreStage 3"))
+        #expect(!server.requests.contains { $0.method == "POST" && $0.path.hasSuffix("/3/scope") }, "nothing was added")
+    }
+}

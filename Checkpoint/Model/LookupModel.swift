@@ -2365,7 +2365,7 @@ final class LookupModel {
         recordAction(
             .jamfSchool,
             Self.partialSummary("Moved", noun: "device", of: moving.count, failed: failed, from: nil) + " to \(name)"
-                + (failure.map { " — \($0.localizedDescription)" } ?? ""),
+                + (failure.map { " — \(describe($0))" } ?? ""),
             serials: serials,
             outcome: failed == 0 ? .succeeded : .failed,
             connectionName: connection.displayName
@@ -2381,7 +2381,7 @@ final class LookupModel {
                 """)
         }
         if let failure {
-            problems.append("Moved \(moving.count - failed) of \(Self.deviceCount(moving.count)). Not sent: \(notSent.joined(separator: ", ")) — \(failure.localizedDescription)")
+            problems.append("Moved \(moving.count - failed) of \(Self.deviceCount(moving.count)). Not sent: \(notSent.joined(separator: ", ")) — \(describe(failure))")
         }
         if !problems.isEmpty { throw ActionError(message: problems.joined(separator: "\n\n")) }
     }
@@ -2419,12 +2419,14 @@ final class LookupModel {
         // again either way.
         var removed: [String] = []
         var failure: (any Error)?
+        var removalFailed = false
         for (prestage, serials) in removeByPrestage.sorted(by: { $0.key < $1.key }) {
             do {
                 try await jamf.removeFromPrestage(family: family, prestageID: prestage, serials: serials)
                 removed += serials
             } catch {
                 failure = error
+                removalFailed = true
                 break
             }
         }
@@ -2438,11 +2440,16 @@ final class LookupModel {
         var outcome = summary
         if let failure {
             let target = "PreStage \(name ?? "")"
-            outcome = removed.isEmpty
-                ? "\(summary) — \(failure.localizedDescription)"
-                : (newID == nil
-                    ? "Removed \(removed.count) of \(Self.deviceCount(affected)) from their PreStage — \(failure.localizedDescription)"
-                    : "Removed \(Self.deviceCount(removed)) from their PreStage but couldn’t add them to \(target), so they’re in no PreStage now — \(failure.localizedDescription)")
+            let reason = describe(failure)
+            if removed.isEmpty {
+                outcome = "\(summary) — \(reason)"
+            } else if removalFailed {
+                // The add was never tried: the rest are still where they were.
+                outcome = "Removed \(removed.count) of \(Self.deviceCount(affected)) from their PreStage; the rest weren’t changed"
+                    + (newID == nil ? "" : " and none were added to \(target)") + " — \(reason)"
+            } else {
+                outcome = "Removed \(Self.deviceCount(removed)) from their PreStage but couldn’t add them to \(target), so they’re in no PreStage now — \(reason)"
+            }
         }
         recordAction(.jamfPro, outcome, serials: affected, outcome: failure == nil ? .succeeded : .failed,
                      connectionName: connection.displayName)
