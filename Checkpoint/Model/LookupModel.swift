@@ -1570,8 +1570,11 @@ final class LookupModel {
         await withTaskGroup(of: (ABMConfig, Result<ABMSnapshot, any Error>).self) { group in
             for pair in pairs {
                 group.addTask {
-                    do { return (pair.org, .success(try await pair.client.organizationSnapshot())) }
-                    catch { return (pair.org, .failure(error)) }
+                    // One return at the end (swiftlang/swift#93208).
+                    let result: Result<ABMSnapshot, any Error>
+                    do { result = .success(try await pair.client.organizationSnapshot()) }
+                    catch { result = .failure(error) }
+                    return (pair.org, result)
                 }
             }
             for await (org, result) in group {
@@ -2904,8 +2907,11 @@ final class LookupModel {
         let filtered = await withTaskGroup(of: (UUID, Result<[String: ABMDevice], any Error>).self) { group in
             for pair in needServices where !readInBulk {
                 group.addTask {
-                    do { return (pair.org.id, .success(try await pair.client.devices(serials: serials))) }
-                    catch { return (pair.org.id, .failure(error)) }
+                    // One return at the end (swiftlang/swift#93208).
+                    let result: Result<[String: ABMDevice], any Error>
+                    do { result = .success(try await pair.client.devices(serials: serials)) }
+                    catch { result = .failure(error) }
+                    return (pair.org.id, result)
                 }
             }
             var byOrg: [UUID: Result<[String: ABMDevice], any Error>] = [:]
@@ -3221,13 +3227,24 @@ final class LookupModel {
             ))
         }
         if let failure = org.devicesFailure { return .failed(failure) }
-        do {
-            let found = if let devices = org.devices {
-                devices[serial.uppercased()]
-            } else {
-                try await org.client.device(serial: serial)
+        // Each result is kept in a local and returned once, after the reads
+        // (swiftlang/swift#93208: this runs in a task-group child).
+        let found: ABMDevice?
+        var failure: String?
+        if let devices = org.devices {
+            found = devices[serial.uppercased()]
+        } else {
+            do {
+                found = try await org.client.device(serial: serial)
+            } catch {
+                found = nil
+                failure = describe(error)
             }
-            guard let device = found else { return .notFound }
+        }
+        var state: FetchState<ABMInfo> = .notFound
+        if let failure {
+            state = .failed(failure)
+        } else if let device = found {
             // A failed coverage read is left for the inspector, which reads
             // it again and shows the error; a failed server read is an
             // unknown assignment, never "unassigned".
@@ -3239,7 +3256,7 @@ final class LookupModel {
             } catch {
                 assignmentUnknown = true
             }
-            return .found(ABMInfo(
+            state = .found(ABMInfo(
                 device: device,
                 orgID: org.id,
                 orgName: org.name,
@@ -3249,9 +3266,8 @@ final class LookupModel {
                 coverageLoaded: coverage != nil,
                 assignmentUnknown: assignmentUnknown
             ))
-        } catch {
-            return .failed(describe(error))
         }
+        return state
     }
 
     /// Builds the Jamf side of a report from the Jamf School fleet already in

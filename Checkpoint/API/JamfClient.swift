@@ -637,16 +637,20 @@ actor JamfClient {
         read: (JamfPlatform.Client) async throws -> JamfPro.Batch<Found>,
         map: (Found) -> Record?
     ) async -> JamfBatch<Record> {
+        // One return at the end: this runs in the lookup's `async let`
+        // children (swiftlang/swift#93208).
+        let batch: JamfBatch<Record>
         do {
             let found = try await read(jamf())
-            return JamfBatch(records: found.records.compactMapValues(map),
-                             failures: found.failures.mapValues(\.localizedDescription))
+            batch = JamfBatch(records: found.records.compactMapValues(map),
+                              failures: found.failures.mapValues { describe($0) })
         } catch {
             // No sign-in at all (no secret, an unusable Environment ID): every
             // serial failed, so none reads as absent.
             let keys = Set(serials.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }.filter { !$0.isEmpty })
-            return JamfBatch(failures: Dictionary(uniqueKeysWithValues: keys.map { ($0, error.localizedDescription) }))
+            batch = JamfBatch(failures: Dictionary(uniqueKeysWithValues: keys.map { ($0, describe(error)) }))
         }
+        return batch
     }
 
     private static func iso(_ date: Date?) -> String? {
