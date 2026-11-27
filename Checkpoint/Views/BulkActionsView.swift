@@ -382,6 +382,12 @@ struct BulkActionsView: View {
                 LabeledContent("Mobile Devices", value: "\(mobileCount)")
                 LabeledContent("In \(model.appleScopeLabel)", value: "\(abmCount)")
                 LabeledContent("With \(model.readsAllConnections ? "MDM" : model.mdmProduct.label) Record", value: "\(managedCount)")
+                if model.isLoading {
+                    // Why the actions below are dimmed; the status bar has the progress.
+                    Text("Actions are available once the rows finish loading.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section(model.appleScopeLabel) { appleSection }
             // One Jamf Pro group, mirroring the device inspector. Each device

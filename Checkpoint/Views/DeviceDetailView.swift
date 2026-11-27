@@ -206,6 +206,12 @@ struct DeviceDetailView: View {
                 if let url = report.mdm.value?.webURL {
                     Link("Open in \(model.product(for: report).label)", destination: url)
                 }
+                if actionsDimmed {
+                    // Why the actions below are dimmed; the status bar has the progress.
+                    Text("Actions are available once the rows finish loading.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             // Read-only detail and the actions that act on it are kept in
             // separate sections, so the form reads as facts then choices.
