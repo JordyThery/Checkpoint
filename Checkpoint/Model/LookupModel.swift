@@ -127,7 +127,7 @@ extension MDMCommand {
     /// Restart and Shut Down are mobile only on Jamf Pro for now: Jamf Pro
     /// has the computer privileges ("Send Computer Restart Command", "Send
     /// Computer Shut Down Command"), but JTKit sends these two commands to
-    /// mobile devices only (see WATCHLIST.md). Remove MDM Profile is kept clear of Renew MDM Profile, whose
+    /// mobile devices only; Macs get them once JTKit does. Remove MDM Profile is kept clear of Renew MDM Profile, whose
     /// name reads alike though only one of them is destructive.
     ///
     /// Jamf School has no computer/mobile split at all: one device resource
