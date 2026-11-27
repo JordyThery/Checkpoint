@@ -47,6 +47,17 @@ struct ConnectionsTab: View {
         ) { $record in
             ConnectionNotes(record: record, saved: settings.connections.record(id: record.id))
         }
+        // One saved list couldn't be read: said here, where its connections
+        // would be. An inset, so the tab keeps its name and icon.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let problem = settings.listProblem {
+                WarningLabel(problem)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+            }
+        }
     }
 
     /// Tests the values in the editor, saved or not, with the secret typed

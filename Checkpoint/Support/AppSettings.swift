@@ -459,6 +459,9 @@ final class AppSettings {
     /// The Apple organizations and MDM connections, in JTKit's shared list.
     /// Saved in `abmOrgs` and `jamfServers` (stored keys: never rename).
     let connections: ConnectionStore<CheckpointConnection>
+    /// One of the two saved lists couldn't be read (the other loaded); shown
+    /// in Settings › Connections. Nil when both were read.
+    let listProblem: String?
 
     var mdmConnections: [MDMConnection] {
         connections.records.compactMap { if case .mdm(let server) = $0 { server } else { nil } }
@@ -506,10 +509,13 @@ final class AppSettings {
         self.secretStore = reporting
         // Before the list is read, so a carried-over organization is in it.
         LegacyABMMigration.run(defaults: defaults, secrets: secrets)
+        let storage = CheckpointConnectionStorage(defaults: defaults, edits: edits)
         connections = ConnectionStore(
-            storage: CheckpointConnectionStorage(defaults: defaults, edits: edits),
+            storage: storage,
             secrets: [.main: SecretLocation(store: reporting, account: CheckpointSecrets.account(for:))],
             liveRecord: CheckpointConnection.live)
+        // Read once the store has loaded the lists.
+        listProblem = storage.partialProblem?.message
         appleChoiceID = defaults.string(forKey: ConnectionChoiceKeys.apple).flatMap(UUID.init(uuidString:))
         mdmChoiceID = defaults.string(forKey: ConnectionChoiceKeys.mdm).flatMap(UUID.init(uuidString:))
         configurationHintDismissed = defaults.bool(forKey: "configurationHintDismissed")
