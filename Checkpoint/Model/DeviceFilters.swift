@@ -242,10 +242,12 @@ nonisolated struct DeviceFilters: Equatable {
 
         var id: String { rawValue }
 
-        func label(for product: MDMProduct = .jamfPro) -> String {
+        /// - Parameter mdmLabel: the MDM side as the scope names it: the
+        ///   product with one connection, "MDM" across several.
+        func label(mdmLabel: String = MDMProduct.jamfPro.label) -> String {
             switch self {
             case .mdmProfileExpired: "MDM profile expired"
-            case .appleBusinessOnly: "No \(product.label) record"
+            case .appleBusinessOnly: "No \(mdmLabel) record"
             case .mdmOnly: "Not in an Apple organization"
             case .migrationInProgress: "Migration in progress"
             case .fileVaultOff: "FileVault not enabled"

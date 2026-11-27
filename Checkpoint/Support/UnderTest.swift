@@ -46,7 +46,10 @@ nonisolated enum UnderTest {
     /// Preferences) and no Keychain.
     @MainActor static func unitTestHostSettings() -> AppSettings {
         let domain = FileManager.default.temporaryDirectory.appending(path: "Checkpoint-unit-test-host").path
-        let defaults = UserDefaults(suiteName: domain) ?? .standard
+        // Never the saved settings as a fallback: stop instead.
+        guard let defaults = UserDefaults(suiteName: domain) else {
+            fatalError("The unit-test host's settings domain couldn’t be opened: \(domain)")
+        }
         defaults.removePersistentDomain(forName: domain)
         return AppSettings(defaults: defaults, secrets: SandboxSecretStore())
     }

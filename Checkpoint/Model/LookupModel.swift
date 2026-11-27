@@ -1159,7 +1159,11 @@ final class LookupModel {
         if reports.contains(where: { isFromRemovedConnection($0.mdm.value) }) {
             return Self.removedConnectionMessage
         }
-        if reports.allSatisfy({ $0.mdm.value?.managedByApple != false }) {
+        let records = reports.compactMap(\.mdm.value)
+        if records.isEmpty {
+            return "None of the selected devices have an MDM record."
+        }
+        if records.allSatisfy(\.managedByApple) {
             return "These devices are enrolled in Apple’s built-in device management, which takes no MDM commands. The Apple actions above still apply."
         }
         let names = Set(reports.compactMap { sourceName(for: $0.mdm.value) }).sorted()
@@ -1194,7 +1198,9 @@ final class LookupModel {
 
     func lookUp(serialsText: String) async {
         let serials = Self.parseSerials(serialsText)
-        guard !serials.isEmpty else { return }
+        // One lookup (or refresh) at a time: a second would spend Apple
+        // requests on rows the first replaces, and end the progress line early.
+        guard !serials.isEmpty, !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         reports = serials.map { DeviceReport(serial: $0) }

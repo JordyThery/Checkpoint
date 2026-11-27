@@ -172,4 +172,47 @@ struct SmallFixes211Tests {
         #expect(text.hasPrefix("Removed 1 of 2 devices from their PreStage; the rest weren’t changed and none were added to PreStage 3"))
         #expect(!server.requests.contains { $0.method == "POST" && $0.path.hasSuffix("/3/scope") }, "nothing was added")
     }
+
+    @Test("All Connections, a selection with no MDM record: says so, not Apple's built-in management")
+    func recordlessSelection() {
+        let harness = CommandHarness()
+        harness.model.mdmScope = .allConnections
+        let reports = [DeviceReport(serial: "TESTMAC0001"), DeviceReport(serial: "TESTMAC0002")]
+        #expect(harness.model.mdmActionUnavailableReason(for: reports) == "None of the selected devices have an MDM record.")
+    }
+
+    @Test("The filter for devices without a record names the scope: \"No MDM record\" across connections")
+    func filterLabel() {
+        #expect(DeviceFilters.Issue.appleBusinessOnly.label(mdmLabel: "MDM") == "No MDM record")
+        #expect(DeviceFilters.Issue.appleBusinessOnly.label(mdmLabel: "Jamf School") == "No Jamf School record")
+    }
+
+    @Test("A second lookup doesn't start while one runs")
+    func oneLookupAtATime() async {
+        let harness = CommandHarness()
+        harness.model.isLoading = true
+        await harness.model.lookUp(serialsText: "TESTMAC0001")
+        #expect(harness.model.reports.isEmpty)
+    }
+
+    @Test("An unreadable Apple list leaves the MDM connections loaded, and a save into it is refused")
+    func unreadableAppleList() throws {
+        let fixture = Fixture(apple: "not json")
+        let settings = fixture.settings()
+        #expect(settings.abmOrgs.isEmpty)
+        #expect(!settings.mdmConnections.isEmpty, "the other list still loads")
+        #expect(settings.listProblem?.hasPrefix("The saved Apple organizations couldn’t be read") == true)
+        #expect(throws: (any Error).self) { try settings.connections.save(CheckpointConnection.new(for: .appleBusinessManager)) }
+        try settings.connections.save(CheckpointConnection.new(for: .jamfPro))
+        #expect(fixture.data("abmOrgs") == Data("not json".utf8), "the unreadable list is never written")
+    }
+
+    @Test("An unreadable MDM list leaves the Apple organizations loaded")
+    func unreadableMDMList() throws {
+        let fixture = Fixture(mdm: "not json")
+        let settings = fixture.settings()
+        #expect(settings.mdmConnections.isEmpty)
+        #expect(!settings.abmOrgs.isEmpty)
+        #expect(settings.listProblem?.hasPrefix("The saved MDM connections couldn’t be read") == true)
+    }
 }

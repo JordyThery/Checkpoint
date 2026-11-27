@@ -535,7 +535,7 @@ struct ContentView: View {
                 Divider()
                 Section("Only Show Devices With") {
                     ForEach(options.issues, id: \.issue) { entry in
-                        Toggle("\(entry.issue.label(for: model.mdmProduct)) (\(entry.count))", isOn: Binding(
+                        Toggle("\(entry.issue.label(mdmLabel: model.mdmScopeLabel)) (\(entry.count))", isOn: Binding(
                             get: { filters.issues.contains(entry.issue) },
                             set: { on in
                                 if on { filters.issues.insert(entry.issue) } else { filters.issues.remove(entry.issue) }
@@ -863,6 +863,8 @@ struct ContentView: View {
     }
 
     private func lookUp() {
+        // Return in the field, too, while a lookup runs: one at a time.
+        guard !model.isLoading else { return }
         let serials = LookupModel.parseSerials(serialsText)
         guard !serials.isEmpty else { return }
         // The serials in the field are in plain sight, so their number needs

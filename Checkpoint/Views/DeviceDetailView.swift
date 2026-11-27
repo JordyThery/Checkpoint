@@ -169,6 +169,15 @@ struct DeviceDetailView: View {
     /// shows the progress.
     private var actionsDimmed: Bool { model.isLoading }
 
+    /// The Apple section is titled for the device's own organization's kind
+    /// (Apple Business or Apple School Manager), and for the scope before
+    /// the device is found.
+    private var appleSectionTitle: String {
+        guard let orgID = report.abm.value?.orgID,
+              let org = model.abmOrgs.first(where: { $0.id == orgID }) else { return model.appleScopeLabel }
+        return org.kind.label
+    }
+
     /// The MDM section is titled for the record's product once there is a
     /// record, and for the scope before there is one.
     private var mdmSectionTitle: String {
@@ -200,7 +209,7 @@ struct DeviceDetailView: View {
             }
             // Read-only detail and the actions that act on it are kept in
             // separate sections, so the form reads as facts then choices.
-            Section(model.abmKind.label) { abmContent }
+            Section(appleSectionTitle) { abmContent }
             if let info = report.abm.value, !info.isReleased {
                 Section { abmActions(info) }
                     .disabled(actionsDimmed)
