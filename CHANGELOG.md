@@ -4,19 +4,19 @@
 
 ### Actions
 
-- **Apple actions go only to the devices you confirmed.** If rows are still
-  loading and the number of devices changes before you confirm, Release,
-  Assign, Unassign and the migration actions send nothing and say so. Every
-  confirmation now acts on exactly the devices it showed.
+- **Every action goes to exactly the devices its confirmation showed,**
+  including Release, Assign, Unassign and the migration actions, even when
+  rows are still loading while the confirmation is open.
 - **While a lookup runs, the inspector’s actions and the Device menu are
   dimmed,** and the inspector says why, so an action can’t start on rows that
-  are still changing.
+  are still changing. Likewise, no lookup starts while an action runs.
 - **An Apple action ends as soon as Apple has done its part.** The changed
   devices are read again afterwards, with the progress in the status bar,
   instead of keeping the inspector busy for minutes after a large change.
 - **Stop ends a record deletion and a site move** at that point: the records
   after it are left as they are, and the status bar says how many were done
-  (“Stopped: 3 removed, 37 not removed.”).
+  (“Stopped: 3 removed, 37 not removed.”). The activity log records it as a
+  warning, not a failure.
 - **An Apple action stopped while Checkpoint waits for Apple’s answer** is
   recorded as sent, with a note to check the devices, not as failed.
 - **A PreStage change that fails part of the way** says which devices were
