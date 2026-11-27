@@ -64,6 +64,8 @@ extension AppleOrgKind {
 
 nonisolated enum ActivityOutcome: String, Sendable {
     case succeeded
+    /// Done in part, nothing failed: a stopped run.
+    case warning
     case failed
 }
 
@@ -78,7 +80,7 @@ extension ActivityLog {
         outcome: ActivityOutcome,
         serials: [String] = []
     ) {
-        recordAction(summary, failed: outcome == .failed, service: service.label,
+        recordAction(summary, failed: outcome == .failed, isWarning: outcome == .warning, service: service.label,
                      connection: connection, devices: serials)
     }
 }

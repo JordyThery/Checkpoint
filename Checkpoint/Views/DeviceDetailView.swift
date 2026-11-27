@@ -328,7 +328,7 @@ struct DeviceDetailView: View {
         }
         .sheet(item: $typed) { item in
             CommandConfirmationSheet(confirmation: item.confirmation) { approval in
-                if case .command(let command) = item.action { execute(command, approval: approval) }
+                if case .command(let command) = item.action { execute(command, on: item.reports, approval: approval) }
             }
         }
         .confirmationDialog(
@@ -1578,9 +1578,13 @@ struct DeviceDetailView: View {
         }
     }
 
-    private func execute(_ command: MDMCommand, approval: MDMCommand.Confirmation.Approval?) {
+    /// Sends to the devices the confirmation was asked for (`reports`, kept
+    /// when it was shown), else to this device as it is now.
+    private func execute(_ command: MDMCommand, on reports: [DeviceReport]? = nil,
+                         approval: MDMCommand.Confirmation.Approval?) {
+        let asked = reports ?? [report]
         run(successMessage: "\(command.title(for: model.product(for: report))): sent to \(report.serial) in \(model.product(for: report).label).") {
-            try await model.sendCommand(command, reports: [report], approval: approval)
+            try await model.sendCommand(command, reports: asked, approval: approval)
         }
     }
 
@@ -1601,8 +1605,10 @@ struct DeviceDetailView: View {
 
     private func run(successMessage: String? = nil, _ operation: @escaping () async throws -> Void) {
         isWorking = true
+        model.beginAction()
         model.clearStatus()
         Task {
+            defer { model.endAction() }
             do {
                 try await operation()
                 // In the window's status bar, not a pop-up to dismiss.

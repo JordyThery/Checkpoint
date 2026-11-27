@@ -91,6 +91,41 @@ struct AppleApprovalTests {
     }
 }
 
+@Suite("Apple writes: Stop between two unassign activities")
+@MainActor
+struct StoppedUnassignTests {
+    @Test("Stop while the second server's unassign waits: the first is sent, logged as a warning, never as failed")
+    func stopBetweenActivities() async throws {
+        let server = appleServer { request in
+            if request.path == "/v1/orgDeviceActivities", request.method == "POST" {
+                return request.bodyString.contains("\"S2\"")
+                    ? MockResponse(status: 429, body: Data())
+                    : .json(201, #"{"data":{"type":"orgDeviceActivities","id":"ACT-1","attributes":{"status":"IN_PROGRESS"}}}"#)
+            }
+            if request.path == "/v1/orgDeviceActivities/ACT-1" {
+                return .json(200, #"{"data":{"type":"orgDeviceActivities","id":"ACT-1","attributes":{"status":"COMPLETED"}}}"#)
+            }
+            return nil
+        }
+        let fixture = Fixture()
+        fixture.secrets.setSecret(P256.Signing.PrivateKey().pemRepresentation, for: "abm.\(SavedData.businessID.uuidString)")
+        // the wait before retrying the second submit ends with Stop
+        let clock = ABMClock(now: { Date() }, sleep: { _ in throw CancellationError() })
+        let log = ActivityLog()
+        let model = LookupModel(settings: fixture.settings(), log: log, session: server.session, abmClock: clock, underTest: .off)
+        let reports = try [AppleHarness.device("A", server: "S1"), AppleHarness.device("B", server: "S2")]
+        model.reports = reports
+        let approval = try #require(model.appleConfirmation(.setServer(nil), reports: reports)).approve(typedCount: "2")
+        var thrown: (any Error)?
+        do { try await model.perform(.setServer(nil), reports: reports, approval: approval) } catch { thrown = error }
+        await model.backgroundRefresh?.value
+        #expect(describe(try #require(thrown)) == "Stopped: 1 sent, 1 not sent.")
+        let entry = try #require(log.entries.last { $0.category == "Action" })
+        #expect(!entry.isFailure)
+        #expect(entry.isWarning)
+    }
+}
+
 // MARK: - Stop ends a record removal and a site move (2.11.0)
 
 @MainActor
@@ -124,6 +159,7 @@ struct StoppedRecordRunTests {
         #expect(!harness.sent.contains { $0.method == "DELETE" && $0.path.hasSuffix("/computers-inventory/3") })
         let entry = try #require(harness.actions.last)
         #expect(!entry.isFailure)
+        #expect(entry.isWarning, "a stopped run is a warning, not done")
         #expect(entry.detail.contains("Stopped: 2 not removed"))
     }
 
@@ -185,6 +221,17 @@ struct SmallFixes211Tests {
     func filterLabel() {
         #expect(DeviceFilters.Issue.appleBusinessOnly.label(mdmLabel: "MDM") == "No MDM record")
         #expect(DeviceFilters.Issue.appleBusinessOnly.label(mdmLabel: "Jamf School") == "No Jamf School record")
+    }
+
+    @Test("No lookup starts while an inspector action runs")
+    func noLookupDuringAction() async {
+        let harness = CommandHarness()
+        harness.model.beginAction()
+        #expect(harness.model.isBusy)
+        await harness.model.lookUp(serialsText: "TESTMAC0001")
+        #expect(harness.model.reports.isEmpty)
+        harness.model.endAction()
+        #expect(!harness.model.isBusy)
     }
 
     @Test("A second lookup doesn't start while one runs")

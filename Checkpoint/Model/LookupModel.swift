@@ -127,8 +127,10 @@ extension MDMCommand {
     /// Restart and Shut Down are mobile only on Jamf Pro for now: Jamf Pro
     /// has the computer privileges ("Send Computer Restart Command", "Send
     /// Computer Shut Down Command"), but JTKit sends these two commands to
-    /// mobile devices only; Macs get them once JTKit does. Remove MDM Profile is kept clear of Renew MDM Profile, whose
-    /// name reads alike though only one of them is destructive.
+    /// mobile devices only; Macs get them once JTKit does.
+    ///
+    /// Remove MDM Profile is kept clear of Renew MDM Profile, whose name
+    /// reads alike though only one of them is destructive.
     ///
     /// Jamf School has no computer/mobile split at all: one device resource
     /// serves both, so restart and wipe reach a Mac through the same endpoint
@@ -331,6 +333,15 @@ final class LookupModel {
 
     var reports: [DeviceReport] = []
     var isLoading = false
+    /// Inspector actions under way (`beginAction`/`endAction`). No lookup
+    /// starts while one runs: the refresh after it would run beside the
+    /// lookup and end its progress line early.
+    private(set) var actionsRunning = 0
+    /// A lookup, a refresh or an action is running: no new lookup starts.
+    var isBusy: Bool { isLoading || actionsRunning > 0 }
+
+    func beginAction() { actionsRunning += 1 }
+    func endAction() { actionsRunning = max(0, actionsRunning - 1) }
     /// Progress through a lookup. Zero total means no lookup is running, or
     /// one too small to be worth reporting on.
     private(set) var completedLookups = 0
@@ -760,6 +771,16 @@ final class LookupModel {
         do {
             let outcomes = try await operation()
             failure = logActivity(org, summary, serials: serials, outcomes: outcomes)
+        } catch let partial as PartialSubmission
+                    where Stopping.isStop(partial.error) && !partial.outcomes.contains(where: \.isFailure) {
+            // Stopped between two activities: those sent are sent, the rest
+            // weren't. A stop, not a failure.
+            let stopped = StoppedRun(sent: partial.sent, notSent: partial.total - partial.sent)
+            log.recordAction(([summary] + Self.sentences(partial.outcomes, org: org)
+                              + ["Stopped: \(partial.total - partial.sent) of \(partial.total) devices weren’t sent"]).joined(separator: " — "),
+                             failed: false, isWarning: true,
+                             service: service.label, connection: org.displayName, devices: serials)
+            failure = stopped
         } catch let partial as PartialSubmission {
             let notSent = "\(partial.total - partial.sent) of \(partial.total) devices weren’t sent: \(describe(partial.error))"
             _ = logActivity(org, summary, serials: serials, outcomes: partial.outcomes, failedNote: notSent)
@@ -1195,7 +1216,7 @@ final class LookupModel {
         let serials = Self.parseSerials(serialsText)
         // One lookup (or refresh) at a time: a second would spend Apple
         // requests on rows the first replaces, and end the progress line early.
-        guard !serials.isEmpty, !isLoading else { return }
+        guard !serials.isEmpty, !isBusy else { return }
         isLoading = true
         defer { isLoading = false }
         reports = serials.map { DeviceReport(serial: $0) }
@@ -2213,6 +2234,13 @@ final class LookupModel {
             lhs.notDone += rhs.notDone
         }
 
+        /// The Action entry: failed when a record failed, a warning when
+        /// Stop left some untried, done otherwise.
+        var outcome: ActivityOutcome {
+            if !failures.isEmpty { return .failed }
+            return notDone > 0 ? .warning : .succeeded
+        }
+
         /// Throws what the run ends with: "Stopped: 3 removed, 37 not
         /// removed." for a stopped run (a stop, not a failure, unless a
         /// record also failed, which is then named), else the failures.
@@ -2291,7 +2319,7 @@ final class LookupModel {
                 from: connection.displayName
             ) + (run.notDone > 0 ? " — Stopped: \(run.notDone) not removed" : ""),
             serials: entries.map(\.serial),
-            outcome: run.failures.isEmpty ? .succeeded : .failed,
+            outcome: run.outcome,
             connectionName: connection.displayName
         )
         return run
@@ -2534,7 +2562,7 @@ final class LookupModel {
             Self.partialSummary("Moved", noun: "device", of: withRecords.count, failed: run.failures.count + run.notDone, from: nil)
                 + " to \(siteName)" + (run.notDone > 0 ? " — Stopped: \(run.notDone) not moved" : ""),
             serials: withRecords.map(\.serial),
-            outcome: run.failures.isEmpty ? .succeeded : .failed,
+            outcome: run.outcome,
             connectionName: connection.displayName
         )
         await refreshRows(withRecords.map(\.serial))

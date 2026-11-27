@@ -260,26 +260,26 @@ struct ContentView: View {
             .onSubmit(lookUp)
             Button("Import…") { showingImporter = true }
                 .help("Import a text or CSV file with one serial number per line")
-                .disabled(model.isLoading)
+                .disabled(model.isBusy)
             // Group lookups read one server's group list, so the button
             // needs a single connection in scope.
             if model.mdmCapabilities.contains(.deviceGroups), model.selectedConnection != nil {
                 Button("Group…") { showingGroupPicker = true }
                     .help("Look up every device in a \(model.mdmProduct.label) group")
-                    .disabled(model.isLoading || model.mdmConnections.isEmpty)
+                    .disabled(model.isBusy || model.mdmConnections.isEmpty)
             }
             // Demo mode only: every device of the demo, to look up in one go.
             if settings.demo.isOn {
                 Button("Sample Serials") { serialsText = LookupModel.demoSerials.joined(separator: "\n") }
                     .help("Fill in the serial numbers of every demo device")
-                    .disabled(model.isLoading)
+                    .disabled(model.isBusy)
             }
             Button("Order…") { showingOrderPicker = true }
                 .help("Look up every device on an \(model.appleScopeLabel) order")
-                .disabled(model.isLoading || !model.isABMConfigured)
+                .disabled(model.isBusy || !model.isABMConfigured)
             Button("Clear") { clear() }
                 .help("Remove every device from the list")
-                .disabled(model.isLoading || (model.reports.isEmpty && serialsText.isEmpty))
+                .disabled(model.isBusy || (model.reports.isEmpty && serialsText.isEmpty))
             Button(action: lookUp) {
                 Text("Look Up")
                     .frame(minWidth: 60)
@@ -291,7 +291,7 @@ struct ContentView: View {
     }
 
     private var canLookUp: Bool {
-        !model.isLoading && !serialsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !model.isBusy && !serialsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Text and CSV files: the serials are read as text, whatever the extension.
@@ -301,7 +301,7 @@ struct ContentView: View {
     /// whether they can now: the same as the buttons above the table.
     private var lookupActions: LookupActions {
         var actions = LookupActions()
-        guard !model.isLoading else { return actions }
+        guard !model.isBusy else { return actions }
         actions.importFile = { showingImporter = true }
         if canLookUp { actions.lookUp = lookUp }
         if model.mdmCapabilities.contains(.deviceGroups), model.selectedConnection != nil {
@@ -341,7 +341,7 @@ struct ContentView: View {
                         .accessibilityLabel("Demo Mode: \(DemoMode.helpText)")
                     Button("Turn Off") { _ = settings.demo.requestSwitch(to: false) }
                         .buttonStyle(.link)
-                        .disabled(model.isLoading)
+                        .disabled(model.isBusy)
                         .help("Turn off Demo Mode and use your own connections")
                 }
                 if let wait = model.waits.statusText {
@@ -864,7 +864,7 @@ struct ContentView: View {
 
     private func lookUp() {
         // Return in the field, too, while a lookup runs: one at a time.
-        guard !model.isLoading else { return }
+        guard !model.isBusy else { return }
         let serials = LookupModel.parseSerials(serialsText)
         guard !serials.isEmpty else { return }
         // The serials in the field are in plain sight, so their number needs

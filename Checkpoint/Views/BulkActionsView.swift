@@ -741,8 +741,10 @@ struct BulkActionsView: View {
     /// Runs an action; a message it returns is shown when it succeeds.
     private func runReporting(_ operation: @escaping () async throws -> String?) {
         isWorking = true
+        model.beginAction()
         model.clearStatus()
         Task {
+            defer { model.endAction() }
             do {
                 // In the window's status bar, not a pop-up to dismiss.
                 if let message = try await operation() { model.report(message) }
