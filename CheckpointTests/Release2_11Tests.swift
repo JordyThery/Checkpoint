@@ -90,3 +90,54 @@ struct AppleApprovalTests {
         #expect(entry.detail.contains("Stopped before Apple finished"))
     }
 }
+
+// MARK: - Stop ends a record removal and a site move (2.11.0)
+
+@MainActor
+@Suite("Stop ends a removal and a site move", .serialized)
+struct StoppedRecordRunTests {
+    static func macs(_ count: Int) -> [DeviceReport] {
+        (1...count).map { Devices.mac("TESTMAC000\($0)", id: "\($0)") }
+    }
+
+    /// Runs `work` until the second record's wait shows, then clicks Stop.
+    static func stopDuringWait(_ harness: CommandHarness, _ work: @escaping @MainActor () async throws -> Void) async throws -> String? {
+        let task = Task { await message { try await work() } }
+        for _ in 0..<500 where harness.model.waits.current.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(harness.model.waits.statusText != nil, "the wait shows in the status bar")
+        harness.model.waits.cancelAll()
+        return await task.value
+    }
+
+    @Test("Delete Records stopped during the second record's wait: 1 removed, 2 not removed, the third never sent")
+    func deleteStopped() async throws {
+        let server = commandServer { request in
+            request.method == "DELETE" && request.path.hasSuffix("/computers-inventory/2")
+                ? .json(429, "{}", headers: ["Retry-After": "40"]) : nil
+        }
+        let harness = CommandHarness(server)
+        let reports = Self.macs(3)
+        let text = try await Self.stopDuringWait(harness) { try await harness.deleteRecords(reports) }
+        #expect(text == "Stopped: 1 removed, 2 not removed.")
+        #expect(!harness.sent.contains { $0.method == "DELETE" && $0.path.hasSuffix("/computers-inventory/3") })
+        let entry = try #require(harness.actions.last)
+        #expect(!entry.isFailure)
+        #expect(entry.detail.contains("Stopped: 2 not removed"))
+    }
+
+    @Test("Change Site stopped during the second device's wait: the third isn't moved")
+    func siteStopped() async throws {
+        let server = commandServer { request in
+            guard request.method == "PATCH" else { return nil }
+            return request.path.hasSuffix("/computers-inventory-detail/2")
+                ? .json(429, "{}", headers: ["Retry-After": "40"]) : .json(200, "{}")
+        }
+        let harness = CommandHarness(server)
+        let reports = Self.macs(3)
+        let text = try await Self.stopDuringWait(harness) { try await harness.model.setSite(reports: reports, to: "5") }
+        #expect(text == "Stopped: 1 moved, 2 not moved.")
+        #expect(!harness.sent.contains { $0.path.hasSuffix("/computers-inventory-detail/3") })
+    }
+}

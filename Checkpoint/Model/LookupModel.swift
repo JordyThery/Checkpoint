@@ -2110,9 +2110,9 @@ final class LookupModel {
             throw ActionError(message: "None of the selected devices have a \(connection.product.label) record.")
         }
         try Self.checkRemovalApproval(approval, count: withRecords.count, action: connection.product.removeRecordAction)
-        let failures = await removeRecords(withRecords, connection: connection, approval: approval)
+        let run = await removeRecords(withRecords, connection: connection, approval: approval)
         await refreshRows(withRecords.map(\.serial))
-        if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        try run.check("removed")
     }
 
     /// Removes one record wherever it lives — the inspector's path for a
@@ -2123,9 +2123,9 @@ final class LookupModel {
                       approval: MDMCommand.Confirmation.Approval?) async throws {
         let connection = try actingConnection(for: info)
         try Self.checkRemovalApproval(approval, count: 1, action: connection.product.removeRecordAction)
-        let failures = await removeRecords([(serial, info)], connection: connection, approval: approval)
+        let run = await removeRecords([(serial, info)], connection: connection, approval: approval)
         await refreshRows([serial])
-        if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        try run.check("removed")
     }
 
     /// The stale records in a selection: every record beside the working one
@@ -2154,17 +2154,22 @@ final class LookupModel {
             throw ActionError(message: "The selection has no stale records to remove.")
         }
         try Self.checkRemovalApproval(approval, count: entries.count, action: "Remove Stale Records")
-        var failures: [String] = []
+        var run = RecordRun()
         let byConnection = Dictionary(grouping: entries) { $0.info.connectionID }
         for (id, group) in byConnection.sorted(by: { ($0.key?.uuidString ?? "") < ($1.key?.uuidString ?? "") }) {
-            guard let connection = id.flatMap({ id in mdmConnections.first { $0.id == id } }) else {
-                failures += group.map { "\($0.serial): \(Self.removedConnectionMessage)" }
+            // After a stop the other connections aren't tried either.
+            if run.notDone > 0 {
+                run.notDone += group.count
                 continue
             }
-            failures += await removeRecords(group, connection: connection, approval: approval)
+            guard let connection = id.flatMap({ id in mdmConnections.first { $0.id == id } }) else {
+                run.failures += group.map { "\($0.serial): \(Self.removedConnectionMessage)" }
+                continue
+            }
+            run += await removeRecords(group, connection: connection, approval: approval)
         }
         await refreshRows(Array(Set(entries.map(\.serial))))
-        if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        try run.check("removed")
     }
 
     /// Refuses a record removal without the approval of its confirmation,
@@ -2197,19 +2202,48 @@ final class LookupModel {
             .formatted(.list(type: .and))
     }
 
+    /// What a run over several records did: per-record failures, and how
+    /// many weren't tried because Stop ended the run.
+    struct RecordRun {
+        var failures: [String] = []
+        var done = 0
+        var notDone = 0
+
+        static func += (lhs: inout RecordRun, rhs: RecordRun) {
+            lhs.failures += rhs.failures
+            lhs.done += rhs.done
+            lhs.notDone += rhs.notDone
+        }
+
+        /// Throws what the run ends with: "Stopped: 3 removed, 37 not
+        /// removed." for a stopped run (a stop, not a failure, unless a
+        /// record also failed, which is then named), else the failures.
+        func check(_ pastTense: String) throws {
+            if notDone > 0 {
+                let stopped = StoppedRun(sent: done, notSent: notDone, pastTense: pastTense)
+                guard failures.isEmpty else {
+                    throw ActionError(message: ([stopped.errorDescription ?? ""] + failures).joined(separator: "\n"))
+                }
+                throw stopped
+            }
+            if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        }
+    }
+
     /// Deletes or trashes records on one connection, per that product's
     /// meaning of removal, returning per-device failures rather than
-    /// stopping at the first. The shared engine for Delete Record and the
-    /// stale-record cleanup. Intune's Delete Record is JTKit's command, sent
-    /// only with the confirmation's approval.
+    /// stopping at the first. Stop ends it: the records after it aren't
+    /// removed. The shared engine for Delete Record and the stale-record
+    /// cleanup. Intune's Delete Record is JTKit's command, sent only with the
+    /// confirmation's approval.
     private func removeRecords(
         _ entries: [(serial: String, info: ManagedDeviceInfo)],
         connection: MDMConnection,
         approval: MDMCommand.Confirmation.Approval?
-    ) async -> [String] {
+    ) async -> RecordRun {
         // Defense in depth: nothing routes these here, and nothing may.
         if let appleManaged = entries.first(where: { $0.info.managedByApple }) {
-            return ["\(appleManaged.serial): records in Apple’s built-in device management can’t be removed by API."]
+            return RecordRun(failures: ["\(appleManaged.serial): records in Apple’s built-in device management can’t be removed by API."])
         }
         let product = connection.product
         // Under tests no record is removed from a tenant.
@@ -2217,16 +2251,16 @@ final class LookupModel {
             try guards(for: .mdm(connection)).recordWrites.check(
                 "\(product.removeRecordAction) (\(product.label)), \(Self.deviceCount(entries.count))")
         } catch {
-            return entries.map { "\($0.serial): \(describe(error))" }
+            return RecordRun(failures: entries.map { "\($0.serial): \(describe(error))" })
         }
         let school = makeJamfSchoolClient(for: connection)
         let intune = makeIntuneClient(for: connection)
         let jamf = (school == nil && intune == nil) ? makeJamfClient(for: connection) : nil
         guard school != nil || intune != nil || jamf != nil else {
-            return entries.map { "\($0.serial): \(noSavedSecretMessage(connection))" }
+            return RecordRun(failures: entries.map { "\($0.serial): \(noSavedSecretMessage(connection))" })
         }
-        var failures: [String] = []
-        for entry in entries {
+        var run = RecordRun()
+        for (index, entry) in entries.enumerated() {
             do {
                 if let school {
                     try await school.trash(udid: entry.info.recordID)
@@ -2240,8 +2274,13 @@ final class LookupModel {
                         try await jamf.deleteMobileDevice(id: entry.info.recordID)
                     }
                 }
+                run.done += 1
+            } catch where Stopping.isStop(error) {
+                // Stop ends the run here: this record and the rest aren't removed.
+                run.notDone = entries.count - index
+                break
             } catch {
-                failures.append("\(entry.serial): \(describe(error))")
+                run.failures.append("\(entry.serial): \(describe(error))")
             }
         }
         recordAction(
@@ -2250,14 +2289,14 @@ final class LookupModel {
                 product.removeRecordPastTense,
                 noun: "record",
                 of: entries.count,
-                failed: failures.count,
+                failed: run.failures.count + run.notDone,
                 from: connection.displayName
-            ),
+            ) + (run.notDone > 0 ? " — Stopped: \(run.notDone) not removed" : ""),
             serials: entries.map(\.serial),
-            outcome: failures.isEmpty ? .succeeded : .failed,
+            outcome: run.failures.isEmpty ? .succeeded : .failed,
             connectionName: connection.displayName
         )
-        return failures
+        return run
     }
 
     // The devices a move would change, which is both what its confirmation
@@ -2465,8 +2504,8 @@ final class LookupModel {
         let withRecords = siteMoves(reports, to: siteID)
         guard !withRecords.isEmpty else { return }
         try guards(for: .mdm(connection)).recordWrites.check("Change Site (Jamf Pro), \(Self.deviceCount(withRecords.count))")
-        var failures: [String] = []
-        for entry in withRecords {
+        var run = RecordRun()
+        for (index, entry) in withRecords.enumerated() {
             do {
                 switch entry.info.kind {
                 case .computer:
@@ -2474,22 +2513,27 @@ final class LookupModel {
                 case .mobileDevice:
                     try await jamf.setMobileDeviceSite(deviceID: entry.info.recordID, siteID: siteID)
                 }
+                run.done += 1
+            } catch where Stopping.isStop(error) {
+                // Stop ends the move here: this device and the rest stay.
+                run.notDone = withRecords.count - index
+                break
             } catch {
-                failures.append("\(entry.serial): \(describe(error))")
+                run.failures.append("\(entry.serial): \(describe(error))")
             }
         }
         let allSites = taxonomyByConnection[connection.id]?.sites ?? []
         let siteName = siteID == "-1" ? "no site" : (allSites.first { $0.id == siteID }?.name ?? siteID)
         recordAction(
             .jamfPro,
-            Self.partialSummary("Moved", noun: "device", of: withRecords.count, failed: failures.count, from: nil)
-                + " to \(siteName)",
+            Self.partialSummary("Moved", noun: "device", of: withRecords.count, failed: run.failures.count + run.notDone, from: nil)
+                + " to \(siteName)" + (run.notDone > 0 ? " — Stopped: \(run.notDone) not moved" : ""),
             serials: withRecords.map(\.serial),
-            outcome: failures.isEmpty ? .succeeded : .failed,
+            outcome: run.failures.isEmpty ? .succeeded : .failed,
             connectionName: connection.displayName
         )
         await refreshRows(withRecords.map(\.serial))
-        if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        try run.check("moved")
     }
 
     // MARK: MDM commands
