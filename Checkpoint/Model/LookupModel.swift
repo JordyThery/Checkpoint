@@ -124,9 +124,13 @@ struct DeviceReport: Identifiable, Sendable {
 extension MDMCommand {
     /// Commands offered for a device kind, in the order they are shown.
     ///
-    /// Shut Down is mobile only, because Jamf Pro has no computer privilege
-    /// for it. Remove MDM Profile is kept clear of Renew MDM Profile, whose
-    /// name reads alike though only one of them is destructive.
+    /// Restart and Shut Down are mobile only on Jamf Pro for now: Jamf Pro
+    /// has the computer privileges ("Send Computer Restart Command", "Send
+    /// Computer Shut Down Command"), but JTKit sends these two commands to
+    /// mobile devices only; Macs get them once JTKit does.
+    ///
+    /// Remove MDM Profile is kept clear of Renew MDM Profile, whose name
+    /// reads alike though only one of them is destructive.
     ///
     /// Jamf School has no computer/mobile split at all: one device resource
     /// serves both, so restart and wipe reach a Mac through the same endpoint
@@ -329,6 +333,15 @@ final class LookupModel {
 
     var reports: [DeviceReport] = []
     var isLoading = false
+    /// Inspector actions under way (`beginAction`/`endAction`). No lookup
+    /// starts while one runs: the refresh after it would run beside the
+    /// lookup and end its progress line early.
+    private(set) var actionsRunning = 0
+    /// A lookup, a refresh or an action is running: no new lookup starts.
+    var isBusy: Bool { isLoading || actionsRunning > 0 }
+
+    func beginAction() { actionsRunning += 1 }
+    func endAction() { actionsRunning = max(0, actionsRunning - 1) }
     /// Progress through a lookup. Zero total means no lookup is running, or
     /// one too small to be worth reporting on.
     private(set) var completedLookups = 0
@@ -603,10 +616,10 @@ final class LookupModel {
     /// after an action reuses rather than re-reading the server's lists.
     private var lookupTargets: [UUID: MDMTargetContext] = [:]
 
-    /// Above this many devices, Apple Business is read in bulk rather than
-    /// one device at a time. Apple allows roughly twenty requests a minute
-    /// per organization, and a per-device lookup costs three of them, so the
-    /// whole organization becomes cheaper than about seven devices.
+    /// From this many devices, the Apple organization is read in full, after
+    /// the consent dialog, rather than device by device. Apple allows about
+    /// 18 requests a minute per organization and a device costs two
+    /// (assignment and AppleCare).
     static let snapshotThreshold = 15
 
     /// What the organization read is currently doing, for the progress text.
@@ -735,12 +748,15 @@ final class LookupModel {
 
     /// Runs Apple writes and logs one Action entry with what Apple made of
     /// them: done; a warning when Apple is still processing or gave no
-    /// answer to follow; a failure, also shown, when Apple reports the job
-    /// failed, partly failed or stopped.
+    /// answer to follow, or when Stop ended the watching after Apple had the
+    /// write; a failure, also shown, when Apple reports the job failed,
+    /// partly failed or stopped.
     ///
     /// Whatever the outcome, once a write may have reached Apple the
     /// organization's snapshot is discarded and `rows` are read again, so a
     /// partial result shows in the table rather than the state from before.
+    /// The action ends when Apple's part is done; the rows are read in the
+    /// background, with the lookup's progress line (`refreshInBackground`).
     private func recordingActivity(
         _ org: ABMConfig,
         _ summary: String,
@@ -755,19 +771,83 @@ final class LookupModel {
         do {
             let outcomes = try await operation()
             failure = logActivity(org, summary, serials: serials, outcomes: outcomes)
+        } catch let partial as PartialSubmission
+                    where Stopping.isStop(partial.error) && !partial.outcomes.contains(where: \.isFailure) {
+            // Stopped between two activities: those sent are sent, the rest
+            // weren't. A stop, not a failure.
+            let stopped = StoppedRun(sent: partial.sent, notSent: partial.total - partial.sent)
+            log.recordAction(([summary] + Self.sentences(partial.outcomes, org: org)
+                              + ["Stopped: \(partial.total - partial.sent) of \(partial.total) devices weren’t sent"]).joined(separator: " — "),
+                             failed: false, isWarning: true,
+                             service: service.label, connection: org.displayName, devices: serials)
+            failure = stopped
         } catch let partial as PartialSubmission {
             let notSent = "\(partial.total - partial.sent) of \(partial.total) devices weren’t sent: \(describe(partial.error))"
             _ = logActivity(org, summary, serials: serials, outcomes: partial.outcomes, failedNote: notSent)
             failure = ActionError(message: ([summary + "."] + Self.sentences(partial.outcomes, org: org) + [notSent + "."])
                 .joined(separator: " "))
+        } catch let stopped as WatchStopped {
+            // Apple has the write: it isn't a failure, only its outcome
+            // wasn't followed to the end.
+            let note = "Stopped before Apple finished; Apple has the request, so check the devices in \(org.kind.service.portal)."
+            log.recordAction(([summary] + Self.sentences(stopped.outcomes, org: org) + [note]).joined(separator: " — "),
+                             failed: false, isWarning: true,
+                             service: service.label, connection: org.displayName, devices: serials)
+            failure = StoppedRun(sent: stopped.sent, notSent: serials.count - stopped.sent)
         } catch {
             recordAction(service, "\(summary) — \(describe(error))", serials: serials,
                          outcome: .failed, orgName: org.displayName)
             failure = error
         }
         invalidateSnapshot(for: org)
-        await refreshRows(rows)
+        refreshInBackground(rows)
         if let failure { throw failure }
+    }
+
+    /// Follows submitted Apple activities, in order. Stop during a watch
+    /// ends the watching, not the write: Apple already has it, so it is
+    /// reported as sent (`WatchStopped`), never as failed.
+    private func watch(_ activityIDs: [String?], with abm: ABMClient, sent: Int) async throws -> [ABM.ActivityOutcome] {
+        var outcomes: [ABM.ActivityOutcome] = []
+        for id in activityIDs {
+            do {
+                outcomes.append(try await abm.watch(activityID: id))
+            } catch where Stopping.isStop(error) {
+                throw WatchStopped(outcomes: outcomes, sent: sent)
+            }
+        }
+        return outcomes
+    }
+
+    /// Stop ended the watching of submitted Apple activities: `sent` devices
+    /// were sent, and the outcomes followed before it are kept.
+    private struct WatchStopped: Error {
+        let outcomes: [ABM.ActivityOutcome]
+        let sent: Int
+    }
+
+    /// The refresh after an Apple write, still running. Only one runs at a
+    /// time; tests wait for it.
+    private(set) var backgroundRefresh: Task<Void, Never>?
+
+    /// Reads `rows` again after the action has ended, with the lookup's
+    /// progress line in the status bar. Reading only the affected devices
+    /// can still take minutes at Apple's pace (two requests a device), and
+    /// the inspector shouldn't keep its spinner for that. While it runs the
+    /// inspectors' actions are dimmed, as during a lookup.
+    private func refreshInBackground(_ rows: [String]) {
+        let previous = backgroundRefresh
+        // Dimmed from the moment the action ends, not when the task starts.
+        isLoading = true
+        backgroundRefresh = Task {
+            await previous?.value
+            isLoading = true
+            completedLookups = 0
+            totalLookups = rows.count
+            await refreshRows(rows, countsProgress: true)
+            totalLookups = 0
+            isLoading = false
+        }
     }
 
     /// Some of an action's Apple activities were submitted before the next
@@ -816,12 +896,6 @@ final class LookupModel {
     /// Empty for an organization that has not been read yet.
     func mdmServers(for org: ABMConfig?) -> [MDMServer] {
         org.flatMap { mdmServersByOrg[$0.id] } ?? []
-    }
-
-    /// The reference organization's services, for the single-organization
-    /// case and for resolving a name when no organization is in hand.
-    var mdmServers: [MDMServer] {
-        mdmServers(for: referenceABMOrg)
     }
 
     /// Every service across the organizations in scope, for turning an ID
@@ -1035,9 +1109,8 @@ final class LookupModel {
     /// The refusal for an action on such a record: the same sentence everywhere.
     static let removedConnectionMessage = "The connection this record came from is no longer configured. Look the device up again."
 
-    /// The refusal when the connection an action acts through has no saved
-    /// secret: the same sentence everywhere.
-    /// Why a connection has no client: its secret couldn't be read, or none is saved.
+    /// Why a connection has no client: its secret couldn’t be read, or none
+    /// is saved. The same sentence everywhere.
     func noSavedSecretMessage(_ connection: MDMConnection?) -> String {
         guard let connection else { return "No MDM connection is selected or configured." }
         return secretReadFailures[connection.id] ?? "\(connection.displayName) has no saved secret."
@@ -1102,7 +1175,11 @@ final class LookupModel {
         if reports.contains(where: { isFromRemovedConnection($0.mdm.value) }) {
             return Self.removedConnectionMessage
         }
-        if reports.allSatisfy({ $0.mdm.value?.managedByApple != false }) {
+        let records = reports.compactMap(\.mdm.value)
+        if records.isEmpty {
+            return "None of the selected devices have an MDM record."
+        }
+        if records.allSatisfy(\.managedByApple) {
             return "These devices are enrolled in Apple’s built-in device management, which takes no MDM commands. The Apple actions above still apply."
         }
         let names = Set(reports.compactMap { sourceName(for: $0.mdm.value) }).sorted()
@@ -1137,7 +1214,9 @@ final class LookupModel {
 
     func lookUp(serialsText: String) async {
         let serials = Self.parseSerials(serialsText)
-        guard !serials.isEmpty else { return }
+        // One lookup (or refresh) at a time: a second would spend Apple
+        // requests on rows the first replaces, and end the progress line early.
+        guard !serials.isEmpty, !isBusy else { return }
         isLoading = true
         defer { isLoading = false }
         reports = serials.map { DeviceReport(serial: $0) }
@@ -1177,20 +1256,17 @@ final class LookupModel {
         }
     }
 
-    /// Passes the row count so a refresh after a bulk change rebuilds the
-    /// organization snapshot instead of asking Apple per device, which the
-    /// request quota would stretch to hours. It asks no consent of its own:
-    /// rows of that many devices came from a lookup that read the
-    /// organization in full only after its consent dialog, and the refresh
-    /// reads only the organization the action changed.
+    /// Reads the affected devices again, with Apple's serial number filter,
+    /// whatever their number: reading an organization in full needs the
+    /// lookup's consent, so a refresh never does.
     ///
     /// The devices' records are read again; the servers' lists are reused
     /// from the lookup, since no action changes them. The one exception is
     /// PreStage scope, which `prestageScopeChanged` re-reads.
-    func refreshRows(_ serials: [String], prestageScopeChanged: Bool = false) async {
+    func refreshRows(_ serials: [String], prestageScopeChanged: Bool = false, countsProgress: Bool = false) async {
         // The organizations those devices were found in. A refresh after an
         // action need not search the others: nothing happened to them, and
-        // re-reading one costs a minute of its quota.
+        // each read spends that organization's per-minute limit.
         let affected = Set(serials.compactMap { serial in
             reports.first { $0.serial == serial }?.abm.value?.orgID
         })
@@ -1214,6 +1290,7 @@ final class LookupModel {
             reports[index].mdm = resolved.mdm
             reports[index].otherRecords = resolved.others
             reports[index].mdmVerdict = resolved.verdict
+            if countsProgress { completedLookups += 1 }
         }
     }
 
@@ -1249,11 +1326,11 @@ final class LookupModel {
     // MARK: Activity log phrasing
 
     /// "1 device" or "3 devices", so log summaries read as sentences.
-    static func deviceCount(_ count: Int) -> String {
+    nonisolated static func deviceCount(_ count: Int) -> String {
         "\(count) device\(count == 1 ? "" : "s")"
     }
 
-    static func deviceCount(_ serials: [String]) -> String { deviceCount(serials.count) }
+    nonisolated static func deviceCount(_ serials: [String]) -> String { deviceCount(serials.count) }
 
     /// Summarizes an action that reports per-device failures rather than
     /// throwing on the first one, so a partial result is not logged as either
@@ -1359,7 +1436,7 @@ final class LookupModel {
             serials: serials,
             refreshing: serials
         ) {
-            [try await abm.watch(activityID: try await abm.submitActivity(.release, serials: serials))]
+            try await watch([try await abm.submitActivity(.release, serials: serials)], with: abm, sent: serials.count)
         }
     }
 
@@ -1393,6 +1470,7 @@ final class LookupModel {
             var notSubmitted: (any Error)?
             if let serverID {
                 activityIDs.append(try await abm.submitActivity(.assign, serials: serials, mdmServerID: serverID))
+                sent = serials.count
             } else {
                 // One activity per current server. When one can't be
                 // submitted the rest aren't tried (a write is never pushed
@@ -1412,8 +1490,7 @@ final class LookupModel {
             // Apple applies activities asynchronously; watch them so the
             // refresh reads the new assignment, and the log says what Apple
             // made of each.
-            var outcomes: [ABM.ActivityOutcome] = []
-            for id in activityIDs { outcomes.append(try await abm.watch(activityID: id)) }
+            let outcomes = try await watch(activityIDs, with: abm, sent: sent)
             if let notSubmitted {
                 throw PartialSubmission(outcomes: outcomes, sent: sent, total: serials.count, error: notSubmitted)
             }
@@ -1489,7 +1566,7 @@ final class LookupModel {
                 migrationDeadline: deadline
             )
             // Apple applies activities asynchronously, so watch it before re-reading.
-            return [try await abm.watch(activityID: activityID)]
+            return try await watch([activityID], with: abm, sent: serials.count)
         }
     }
 
@@ -1570,8 +1647,11 @@ final class LookupModel {
         await withTaskGroup(of: (ABMConfig, Result<ABMSnapshot, any Error>).self) { group in
             for pair in pairs {
                 group.addTask {
-                    do { return (pair.org, .success(try await pair.client.organizationSnapshot())) }
-                    catch { return (pair.org, .failure(error)) }
+                    // One return at the end (swiftlang/swift#93208).
+                    let result: Result<ABMSnapshot, any Error>
+                    do { result = .success(try await pair.client.organizationSnapshot()) }
+                    catch { result = .failure(error) }
+                    return (pair.org, result)
                 }
             }
             for await (org, result) in group {
@@ -1746,7 +1826,7 @@ final class LookupModel {
         return serials.sorted()
     }
 
-    /// The snapshot already held for the selected organization, without
+    /// The snapshot already held for this organization, without
     /// reading one.
     private func cachedSnapshot(for org: ABMConfig) -> ABMSnapshot? {
         abmSnapshots[org.id]
@@ -2049,9 +2129,9 @@ final class LookupModel {
             throw ActionError(message: "None of the selected devices have a \(connection.product.label) record.")
         }
         try Self.checkRemovalApproval(approval, count: withRecords.count, action: connection.product.removeRecordAction)
-        let failures = await removeRecords(withRecords, connection: connection, approval: approval)
+        let run = await removeRecords(withRecords, connection: connection, approval: approval)
         await refreshRows(withRecords.map(\.serial))
-        if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        try run.check("removed")
     }
 
     /// Removes one record wherever it lives — the inspector's path for a
@@ -2062,9 +2142,9 @@ final class LookupModel {
                       approval: MDMCommand.Confirmation.Approval?) async throws {
         let connection = try actingConnection(for: info)
         try Self.checkRemovalApproval(approval, count: 1, action: connection.product.removeRecordAction)
-        let failures = await removeRecords([(serial, info)], connection: connection, approval: approval)
+        let run = await removeRecords([(serial, info)], connection: connection, approval: approval)
         await refreshRows([serial])
-        if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        try run.check("removed")
     }
 
     /// The stale records in a selection: every record beside the working one
@@ -2093,17 +2173,22 @@ final class LookupModel {
             throw ActionError(message: "The selection has no stale records to remove.")
         }
         try Self.checkRemovalApproval(approval, count: entries.count, action: "Remove Stale Records")
-        var failures: [String] = []
+        var run = RecordRun()
         let byConnection = Dictionary(grouping: entries) { $0.info.connectionID }
         for (id, group) in byConnection.sorted(by: { ($0.key?.uuidString ?? "") < ($1.key?.uuidString ?? "") }) {
-            guard let connection = id.flatMap({ id in mdmConnections.first { $0.id == id } }) else {
-                failures += group.map { "\($0.serial): \(Self.removedConnectionMessage)" }
+            // After a stop the other connections aren't tried either.
+            if run.notDone > 0 {
+                run.notDone += group.count
                 continue
             }
-            failures += await removeRecords(group, connection: connection, approval: approval)
+            guard let connection = id.flatMap({ id in mdmConnections.first { $0.id == id } }) else {
+                run.failures += group.map { "\($0.serial): \(Self.removedConnectionMessage)" }
+                continue
+            }
+            run += await removeRecords(group, connection: connection, approval: approval)
         }
         await refreshRows(Array(Set(entries.map(\.serial))))
-        if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        try run.check("removed")
     }
 
     /// Refuses a record removal without the approval of its confirmation,
@@ -2136,19 +2221,55 @@ final class LookupModel {
             .formatted(.list(type: .and))
     }
 
+    /// What a run over several records did: per-record failures, and how
+    /// many weren't tried because Stop ended the run.
+    struct RecordRun {
+        var failures: [String] = []
+        var done = 0
+        var notDone = 0
+
+        static func += (lhs: inout RecordRun, rhs: RecordRun) {
+            lhs.failures += rhs.failures
+            lhs.done += rhs.done
+            lhs.notDone += rhs.notDone
+        }
+
+        /// The Action entry: failed when a record failed, a warning when
+        /// Stop left some untried, done otherwise.
+        var outcome: ActivityOutcome {
+            if !failures.isEmpty { return .failed }
+            return notDone > 0 ? .warning : .succeeded
+        }
+
+        /// Throws what the run ends with: "Stopped: 3 removed, 37 not
+        /// removed." for a stopped run (a stop, not a failure, unless a
+        /// record also failed, which is then named), else the failures.
+        func check(_ pastTense: String) throws {
+            if notDone > 0 {
+                let stopped = StoppedRun(sent: done, notSent: notDone, pastTense: pastTense)
+                guard failures.isEmpty else {
+                    throw ActionError(message: ([stopped.errorDescription ?? ""] + failures).joined(separator: "\n"))
+                }
+                throw stopped
+            }
+            if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        }
+    }
+
     /// Deletes or trashes records on one connection, per that product's
     /// meaning of removal, returning per-device failures rather than
-    /// stopping at the first. The shared engine for Delete Record and the
-    /// stale-record cleanup. Intune's Delete Record is JTKit's command, sent
-    /// only with the confirmation's approval.
+    /// stopping at the first. Stop ends it: the records after it aren't
+    /// removed. The shared engine for Delete Record and the stale-record
+    /// cleanup. Intune's Delete Record is JTKit's command, sent only with the
+    /// confirmation's approval.
     private func removeRecords(
         _ entries: [(serial: String, info: ManagedDeviceInfo)],
         connection: MDMConnection,
         approval: MDMCommand.Confirmation.Approval?
-    ) async -> [String] {
+    ) async -> RecordRun {
         // Defense in depth: nothing routes these here, and nothing may.
         if let appleManaged = entries.first(where: { $0.info.managedByApple }) {
-            return ["\(appleManaged.serial): records in Apple’s built-in device management can’t be removed by API."]
+            return RecordRun(failures: ["\(appleManaged.serial): records in Apple’s built-in device management can’t be removed by API."])
         }
         let product = connection.product
         // Under tests no record is removed from a tenant.
@@ -2156,16 +2277,16 @@ final class LookupModel {
             try guards(for: .mdm(connection)).recordWrites.check(
                 "\(product.removeRecordAction) (\(product.label)), \(Self.deviceCount(entries.count))")
         } catch {
-            return entries.map { "\($0.serial): \(describe(error))" }
+            return RecordRun(failures: entries.map { "\($0.serial): \(describe(error))" })
         }
         let school = makeJamfSchoolClient(for: connection)
         let intune = makeIntuneClient(for: connection)
         let jamf = (school == nil && intune == nil) ? makeJamfClient(for: connection) : nil
         guard school != nil || intune != nil || jamf != nil else {
-            return entries.map { "\($0.serial): \(noSavedSecretMessage(connection))" }
+            return RecordRun(failures: entries.map { "\($0.serial): \(noSavedSecretMessage(connection))" })
         }
-        var failures: [String] = []
-        for entry in entries {
+        var run = RecordRun()
+        for (index, entry) in entries.enumerated() {
             do {
                 if let school {
                     try await school.trash(udid: entry.info.recordID)
@@ -2179,8 +2300,13 @@ final class LookupModel {
                         try await jamf.deleteMobileDevice(id: entry.info.recordID)
                     }
                 }
+                run.done += 1
+            } catch where Stopping.isStop(error) {
+                // Stop ends the run here: this record and the rest aren't removed.
+                run.notDone = entries.count - index
+                break
             } catch {
-                failures.append("\(entry.serial): \(describe(error))")
+                run.failures.append("\(entry.serial): \(describe(error))")
             }
         }
         recordAction(
@@ -2189,14 +2315,14 @@ final class LookupModel {
                 product.removeRecordPastTense,
                 noun: "record",
                 of: entries.count,
-                failed: failures.count,
+                failed: run.failures.count + run.notDone,
                 from: connection.displayName
-            ),
+            ) + (run.notDone > 0 ? " — Stopped: \(run.notDone) not removed" : ""),
             serials: entries.map(\.serial),
-            outcome: failures.isEmpty ? .succeeded : .failed,
+            outcome: run.outcome,
             connectionName: connection.displayName
         )
-        return failures
+        return run
     }
 
     // The devices a move would change, which is both what its confirmation
@@ -2265,7 +2391,7 @@ final class LookupModel {
         recordAction(
             .jamfSchool,
             Self.partialSummary("Moved", noun: "device", of: moving.count, failed: failed, from: nil) + " to \(name)"
-                + (failure.map { " — \($0.localizedDescription)" } ?? ""),
+                + (failure.map { " — \(describe($0))" } ?? ""),
             serials: serials,
             outcome: failed == 0 ? .succeeded : .failed,
             connectionName: connection.displayName
@@ -2281,7 +2407,7 @@ final class LookupModel {
                 """)
         }
         if let failure {
-            problems.append("Moved \(moving.count - failed) of \(Self.deviceCount(moving.count)). Not sent: \(notSent.joined(separator: ", ")) — \(failure.localizedDescription)")
+            problems.append("Moved \(moving.count - failed) of \(Self.deviceCount(moving.count)). Not sent: \(notSent.joined(separator: ", ")) — \(describe(failure))")
         }
         if !problems.isEmpty { throw ActionError(message: problems.joined(separator: "\n\n")) }
     }
@@ -2319,12 +2445,14 @@ final class LookupModel {
         // again either way.
         var removed: [String] = []
         var failure: (any Error)?
+        var removalFailed = false
         for (prestage, serials) in removeByPrestage.sorted(by: { $0.key < $1.key }) {
             do {
                 try await jamf.removeFromPrestage(family: family, prestageID: prestage, serials: serials)
                 removed += serials
             } catch {
                 failure = error
+                removalFailed = true
                 break
             }
         }
@@ -2338,11 +2466,16 @@ final class LookupModel {
         var outcome = summary
         if let failure {
             let target = "PreStage \(name ?? "")"
-            outcome = removed.isEmpty
-                ? "\(summary) — \(failure.localizedDescription)"
-                : (newID == nil
-                    ? "Removed \(removed.count) of \(Self.deviceCount(affected)) from their PreStage — \(failure.localizedDescription)"
-                    : "Removed \(Self.deviceCount(removed)) from their PreStage but couldn’t add them to \(target), so they’re in no PreStage now — \(failure.localizedDescription)")
+            let reason = describe(failure)
+            if removed.isEmpty {
+                outcome = "\(summary) — \(reason)"
+            } else if removalFailed {
+                // The add was never tried: the rest are still where they were.
+                outcome = "Removed \(removed.count) of \(Self.deviceCount(affected)) from their PreStage; the rest weren’t changed"
+                    + (newID == nil ? "" : " and none were added to \(target)") + " — \(reason)"
+            } else {
+                outcome = "Removed \(Self.deviceCount(removed)) from their PreStage but couldn’t add them to \(target), so they’re in no PreStage now — \(reason)"
+            }
         }
         recordAction(.jamfPro, outcome, serials: affected, outcome: failure == nil ? .succeeded : .failed,
                      connectionName: connection.displayName)
@@ -2404,8 +2537,8 @@ final class LookupModel {
         let withRecords = siteMoves(reports, to: siteID)
         guard !withRecords.isEmpty else { return }
         try guards(for: .mdm(connection)).recordWrites.check("Change Site (Jamf Pro), \(Self.deviceCount(withRecords.count))")
-        var failures: [String] = []
-        for entry in withRecords {
+        var run = RecordRun()
+        for (index, entry) in withRecords.enumerated() {
             do {
                 switch entry.info.kind {
                 case .computer:
@@ -2413,22 +2546,27 @@ final class LookupModel {
                 case .mobileDevice:
                     try await jamf.setMobileDeviceSite(deviceID: entry.info.recordID, siteID: siteID)
                 }
+                run.done += 1
+            } catch where Stopping.isStop(error) {
+                // Stop ends the move here: this device and the rest stay.
+                run.notDone = withRecords.count - index
+                break
             } catch {
-                failures.append("\(entry.serial): \(describe(error))")
+                run.failures.append("\(entry.serial): \(describe(error))")
             }
         }
         let allSites = taxonomyByConnection[connection.id]?.sites ?? []
         let siteName = siteID == "-1" ? "no site" : (allSites.first { $0.id == siteID }?.name ?? siteID)
         recordAction(
             .jamfPro,
-            Self.partialSummary("Moved", noun: "device", of: withRecords.count, failed: failures.count, from: nil)
-                + " to \(siteName)",
+            Self.partialSummary("Moved", noun: "device", of: withRecords.count, failed: run.failures.count + run.notDone, from: nil)
+                + " to \(siteName)" + (run.notDone > 0 ? " — Stopped: \(run.notDone) not moved" : ""),
             serials: withRecords.map(\.serial),
-            outcome: failures.isEmpty ? .succeeded : .failed,
+            outcome: run.outcome,
             connectionName: connection.displayName
         )
         await refreshRows(withRecords.map(\.serial))
-        if !failures.isEmpty { throw ActionError(message: failures.joined(separator: "\n")) }
+        try run.check("moved")
     }
 
     // MARK: MDM commands
@@ -2481,9 +2619,9 @@ final class LookupModel {
     }
 
     /// Sends an MDM command to every selected device it applies to, through
-    /// JTKit (Jamf Pro, Jamf School, Intune). Returns
-    /// the number of devices it was sent to. One Action entry says how many
-    /// it reached and names every other device with the reason.
+    /// JTKit (Jamf Pro, Jamf School, Intune). Returns the number of devices
+    /// it was sent to. One Action entry says how many it reached and names
+    /// every other device with the reason.
     ///
     /// - Parameter approval: the answered `commandConfirmation(_:reports:)`,
     ///   which carries the PIN. A command that can't be undone or takes a PIN
@@ -2725,8 +2863,8 @@ final class LookupModel {
         let client: ABMClient
         var snapshot: ABMSnapshot?
         /// True when a snapshot was wanted and could not be read. The
-        /// per-device path is not a substitute for it: at three requests per
-        /// device against Apple's quota, a large lookup would crawl instead
+        /// per-device path is not a substitute for it: at two requests per
+        /// device against Apple's per-minute limit, a large lookup would crawl instead
         /// of saying plainly that the organization could not be read.
         var snapshotFailed = false
         /// Without a snapshot: the lookup's devices, read together with
@@ -2870,9 +3008,10 @@ final class LookupModel {
         // The threshold alone decides, however many organizations are in
         // scope. Below it, each organization is asked for the lookup's
         // devices together (Apple's serial number filter, 50 to a request),
-        // so a serial costs nothing in an organization that doesn't hold it,
-        // and two requests (its assignment and AppleCare) in the one that
-        // does. Reading an organization in full costs a request per thousand
+        // so an organization that doesn't hold a serial costs one request per
+        // fifty serials, plus one check when some aren't found (JTKit's
+        // `devices(serials:)`), and the one that does costs two more (its
+        // assignment and AppleCare). Reading an organization in full costs a request per thousand
         // devices plus one per device management service, which on a real
         // tenant is a few dozen and can cross Apple's per-minute quota on
         // its own.
@@ -2904,8 +3043,11 @@ final class LookupModel {
         let filtered = await withTaskGroup(of: (UUID, Result<[String: ABMDevice], any Error>).self) { group in
             for pair in needServices where !readInBulk {
                 group.addTask {
-                    do { return (pair.org.id, .success(try await pair.client.devices(serials: serials))) }
-                    catch { return (pair.org.id, .failure(error)) }
+                    // One return at the end (swiftlang/swift#93208).
+                    let result: Result<[String: ABMDevice], any Error>
+                    do { result = .success(try await pair.client.devices(serials: serials)) }
+                    catch { result = .failure(error) }
+                    return (pair.org.id, result)
                 }
             }
             var byOrg: [UUID: Result<[String: ABMDevice], any Error>] = [:]
@@ -3197,9 +3339,9 @@ final class LookupModel {
     /// Reads one organization for one serial.
     nonisolated private static func fetchABM(org: ABMOrgContext, serial: String, readsCoverage: Bool = true) async -> FetchState<ABMInfo> {
         // A wanted snapshot that failed is reported as a failure rather than
-        // worked around per device: three requests per serial against a
-        // twenty-a-minute quota turns a large lookup into a crawl, and the
-        // real answer is that the organization could not be read.
+        // worked around per device: two requests per serial against Apple's
+        // per-minute limit turns a large lookup into a crawl, and the real
+        // answer is that the organization could not be read.
         if org.snapshotFailed {
             return .failed("\(org.name) couldn’t be read.")
         }
@@ -3221,13 +3363,24 @@ final class LookupModel {
             ))
         }
         if let failure = org.devicesFailure { return .failed(failure) }
-        do {
-            let found = if let devices = org.devices {
-                devices[serial.uppercased()]
-            } else {
-                try await org.client.device(serial: serial)
+        // Each result is kept in a local and returned once, after the reads
+        // (swiftlang/swift#93208: this runs in a task-group child).
+        let found: ABMDevice?
+        var failure: String?
+        if let devices = org.devices {
+            found = devices[serial.uppercased()]
+        } else {
+            do {
+                found = try await org.client.device(serial: serial)
+            } catch {
+                found = nil
+                failure = describe(error)
             }
-            guard let device = found else { return .notFound }
+        }
+        var state: FetchState<ABMInfo> = .notFound
+        if let failure {
+            state = .failed(failure)
+        } else if let device = found {
             // A failed coverage read is left for the inspector, which reads
             // it again and shows the error; a failed server read is an
             // unknown assignment, never "unassigned".
@@ -3239,7 +3392,7 @@ final class LookupModel {
             } catch {
                 assignmentUnknown = true
             }
-            return .found(ABMInfo(
+            state = .found(ABMInfo(
                 device: device,
                 orgID: org.id,
                 orgName: org.name,
@@ -3249,9 +3402,8 @@ final class LookupModel {
                 coverageLoaded: coverage != nil,
                 assignmentUnknown: assignmentUnknown
             ))
-        } catch {
-            return .failed(describe(error))
         }
+        return state
     }
 
     /// Builds the Jamf side of a report from the Jamf School fleet already in

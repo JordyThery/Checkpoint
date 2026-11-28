@@ -127,10 +127,6 @@ struct JamfSoftwareUpdateStatus: Sendable {
     /// `softwareupdate.install-state`: none, waiting, downloading, prepared,
     /// installing or failed.
     let installState: String?
-    /// `softwareupdate.install-reason.reason`. An array in Apple's schema,
-    /// flattened by Jamf. `declaration` means a managed declaration forced the
-    /// update; the rest say how the user reached it.
-    let installReason: String?
     /// `.os-version` and `.build-version`: the version the device was last
     /// offered, which it may since have installed.
     let offeredOSVersion: String?
@@ -149,8 +145,6 @@ struct JamfSoftwareUpdateStatus: Sendable {
     /// Whether the device reported its beta enrollment at all. Separates "not
     /// enrolled", which is worth stating, from "never said", which is not.
     let betaReported: Bool
-    /// Whether the device reported any software update status at all.
-    let isReported: Bool
 
     private var state: String { (installState ?? "").lowercased() }
 
@@ -440,23 +434,6 @@ nonisolated enum JamfGroupKind: String, Sendable, CaseIterable, Identifiable {
     case mobileDevice
 
     var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .computer: "Computers"
-        case .mobileDevice: "Mobile Devices"
-        }
-    }
-
-    /// Classic API resource. The modern endpoints return computer group
-    /// membership as bare record IDs, which would need a request per device
-    /// to resolve; the Classic ones carry the serial numbers directly.
-    var groupResource: String {
-        switch self {
-        case .computer: "computergroups"
-        case .mobileDevice: "mobiledevicegroups"
-        }
-    }
 }
 
 struct JamfGroup: Sendable, Identifiable, Hashable {
@@ -515,20 +492,12 @@ struct JamfFileVaultKey: Sendable {
     let personalRecoveryKey: String
     /// Jamf Pro's assessment of the stored key, e.g. VALID or UNKNOWN.
     let validityStatus: String?
-    let configurationName: String?
 }
 
 /// The two PreStage families in Jamf Pro. Both list at v3 and scope at v2.
 nonisolated enum JamfPrestageFamily: Sendable {
     case computer
     case mobileDevice
-
-    var pathComponent: String {
-        switch self {
-        case .computer: "computer-prestages"
-        case .mobileDevice: "mobile-device-prestages"
-        }
-    }
 }
 
 struct JamfPrestage: Sendable, Identifiable, Hashable {
@@ -637,16 +606,20 @@ actor JamfClient {
         read: (JamfPlatform.Client) async throws -> JamfPro.Batch<Found>,
         map: (Found) -> Record?
     ) async -> JamfBatch<Record> {
+        // One return at the end: this runs in the lookup's `async let`
+        // children (swiftlang/swift#93208).
+        let batch: JamfBatch<Record>
         do {
             let found = try await read(jamf())
-            return JamfBatch(records: found.records.compactMapValues(map),
-                             failures: found.failures.mapValues(\.localizedDescription))
+            batch = JamfBatch(records: found.records.compactMapValues(map),
+                              failures: found.failures.mapValues { describe($0) })
         } catch {
             // No sign-in at all (no secret, an unusable Environment ID): every
             // serial failed, so none reads as absent.
             let keys = Set(serials.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }.filter { !$0.isEmpty })
-            return JamfBatch(failures: Dictionary(uniqueKeysWithValues: keys.map { ($0, error.localizedDescription) }))
+            batch = JamfBatch(failures: Dictionary(uniqueKeysWithValues: keys.map { ($0, describe(error)) }))
         }
+        return batch
     }
 
     private static func iso(_ date: Date?) -> String? {
@@ -731,7 +704,7 @@ actor JamfClient {
     /// the PIN of Lock and Wipe Computer) comes from the confirmation.
     func send(_ command: MDMCommand, to targets: [MDMCommand.Target],
               approval: MDMCommand.Confirmation.Approval?) async throws -> MDMCommand.Result {
-        try commandGuard.check(command, "\(command.title) (Jamf Pro client), \(targets.count) device(s)")
+        try commandGuard.check(command, "\(command.title) (Jamf Pro client), \(LookupModel.deviceCount(targets.count))")
         return try await jamf().send(command, to: targets, approval: approval)
     }
 
@@ -854,8 +827,7 @@ actor JamfClient {
 
     func fileVaultRecoveryKey(computerID: String) async throws -> JamfFileVaultKey? {
         try await jamf().fileVaultKey(computerID: computerID).map {
-            JamfFileVaultKey(personalRecoveryKey: $0.personalRecoveryKey, validityStatus: $0.validityStatus,
-                             configurationName: $0.configurationName)
+            JamfFileVaultKey(personalRecoveryKey: $0.personalRecoveryKey, validityStatus: $0.validityStatus)
         }
     }
 
@@ -937,7 +909,6 @@ actor JamfClient {
             // The one scalar that says what the device is doing; Jamf
             // flattens the two dictionaries, so they always arrive null.
             installState: text("softwareupdate.install-state"),
-            installReason: text("softwareupdate.install-reason.reason"),
             offeredOSVersion: text("softwareupdate.pending-version.os-version"),
             offeredBuildVersion: text("softwareupdate.pending-version.build-version"),
             deadline: deadlineIsCurrent
@@ -950,8 +921,7 @@ actor JamfClient {
             betaEnrollment: text("softwareupdate.beta-enrollment"),
             // Presence, not value: Apple sends an empty string for a device
             // in no beta program.
-            betaReported: values.keys.contains("softwareupdate.beta-enrollment"),
-            isReported: true
+            betaReported: values.keys.contains("softwareupdate.beta-enrollment")
         )
     }
 

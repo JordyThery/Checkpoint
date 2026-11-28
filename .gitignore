@@ -20,3 +20,4 @@ build/
 *credentials*
 *Credentials*
 *.p8
+*.pem

@@ -149,20 +149,33 @@ struct CombinedListTests {
         #expect(settings.connections.problem == nil)
     }
 
+    // 2.11.0: the readable list still loads (as Serial Number Reader's).
     @Test func anUnreadableListIsKeptCopiedAndNeverSavedOver() throws {
         let fixture = Fixture(apple: "not a list")
         let settings = fixture.settings()
+        #expect(settings.listProblem != nil)
+        #expect(settings.abmOrgs.isEmpty)
+        #expect(!settings.mdmConnections.isEmpty)
+
+        #expect(throws: ConnectionStoreError.self) {
+            try settings.connections.save(CheckpointConnection.new(for: .appleBusinessManager))
+        }
+        #expect(fixture.data("abmOrgs") == Data("not a list".utf8))
+        let keys = fixture.defaults.dictionaryRepresentation().keys
+        #expect(keys.contains { $0.hasPrefix("abmOrgs.unreadable-") })
+        #expect(!keys.contains { $0.hasPrefix("jamfServers.unreadable-") })
+    }
+
+    @Test func bothListsUnreadableRefuseEverySave() throws {
+        let fixture = Fixture(apple: "not a list", mdm: "not a list either")
+        let settings = fixture.settings()
         #expect(settings.connections.problem != nil)
         #expect(settings.connections.records.isEmpty)
-
         #expect(throws: ConnectionStoreError.self) {
             try settings.connections.save(CheckpointConnection.new(for: .jamfPro))
         }
         #expect(fixture.data("abmOrgs") == Data("not a list".utf8))
-        #expect(fixture.data("jamfServers") == Data(SavedData.jamfServers.utf8))
-        let keys = fixture.defaults.dictionaryRepresentation().keys
-        #expect(keys.contains { $0.hasPrefix("abmOrgs.unreadable-") })
-        #expect(!keys.contains { $0.hasPrefix("jamfServers.unreadable-") })
+        #expect(fixture.data("jamfServers") == Data("not a list either".utf8))
     }
 
     @Test func theFirstSaveBacksUpBothListsOnce() throws {

@@ -218,6 +218,12 @@ extension MDMConnection {
 /// The two lists: `abmOrgs` and `jamfServers` in UserDefaults, JSON-encoded
 /// in their saved format (never rename). Apple organizations come first in
 /// the shared list.
+///
+/// Each list loads on its own, as Serial Number Reader's: when one can't be
+/// read, the other still loads. The unreadable one is copied once, never
+/// written (a save that would put entries in it is refused) and reported in
+/// `partialProblem`, which Settings › Connections shows. Only when neither
+/// can be read does loading fail, and JTKit's store refuses every save.
 @MainActor
 final class CheckpointConnectionStorage: ConnectionStorage {
     nonisolated static let appleKey = "abmOrgs"
@@ -229,6 +235,29 @@ final class CheckpointConnectionStorage: ConnectionStorage {
     /// Told which connections a save added, changed or removed.
     private let edits: ConnectionEdits?
 
+    /// The list that couldn't be read while the other could; nil otherwise.
+    struct PartialProblem: Equatable {
+        /// "Apple organizations" or "MDM connections".
+        let list: String
+        let other: String
+        let detail: String
+        /// Where the copy of the unreadable data is.
+        let copy: String?
+
+        var message: String {
+            let copyNote = copy.map { " A copy is at \($0)." } ?? ""
+            return "The saved \(list) couldn’t be read, so they aren’t shown and nothing is saved over them (\(detail)).\(copyNote) The \(other) are loaded as usual."
+        }
+
+        var refusal: ConnectionStoreError {
+            .couldNotSave("the saved \(list) couldn’t be read, so nothing is saved into them until this is fixed.")
+        }
+    }
+
+    private(set) var partialProblem: PartialProblem?
+    private var appleUnreadable = false
+    private var mdmUnreadable = false
+
     init(defaults: UserDefaults = .standard, edits: ConnectionEdits? = nil) {
         apple = UserDefaultsConnectionStorage(key: Self.appleKey, defaults: defaults)
         mdm = UserDefaultsConnectionStorage(key: Self.mdmKey, defaults: defaults)
@@ -236,7 +265,26 @@ final class CheckpointConnectionStorage: ConnectionStorage {
     }
 
     func load() throws -> [CheckpointConnection] {
-        try apple.load().map(CheckpointConnection.apple) + mdm.load().map(CheckpointConnection.mdm)
+        let orgs = Result { try apple.load() }
+        let servers = Result { try mdm.load() }
+        switch (orgs, servers) {
+        case (.failure(let error), .failure):
+            // Neither: JTKit's store keeps copies and refuses every save.
+            throw error
+        case (.success(let orgs), .success(let servers)):
+            (appleUnreadable, mdmUnreadable, partialProblem) = (false, false, nil)
+            return orgs.map(CheckpointConnection.apple) + servers.map(CheckpointConnection.mdm)
+        case (.failure(let error), .success(let servers)):
+            (appleUnreadable, mdmUnreadable) = (true, false)
+            partialProblem = PartialProblem(list: "Apple organizations", other: "MDM connections",
+                                            detail: error.localizedDescription, copy: apple.keepUnreadableCopy())
+            return servers.map(CheckpointConnection.mdm)
+        case (.success(let orgs), .failure(let error)):
+            (appleUnreadable, mdmUnreadable) = (false, true)
+            partialProblem = PartialProblem(list: "MDM connections", other: "Apple organizations",
+                                            detail: error.localizedDescription, copy: mdm.keepUnreadableCopy())
+            return orgs.map(CheckpointConnection.apple)
+        }
     }
 
     /// Each entry goes back to its own list, in the order of the shared list.
@@ -250,10 +298,14 @@ final class CheckpointConnectionStorage: ConnectionStorage {
             case .mdm(let server): servers.append(server)
             }
         }
+        // An unreadable list is never written.
+        if let partialProblem, (appleUnreadable && !orgs.isEmpty) || (mdmUnreadable && !servers.isEmpty) {
+            throw partialProblem.refusal
+        }
         let savedOrgs = try? apple.load()
         let savedServers = try? mdm.load()
-        if savedOrgs != orgs { try apple.save(orgs) }
-        if savedServers != servers { try mdm.save(servers) }
+        if !appleUnreadable, savedOrgs != orgs { try apple.save(orgs) }
+        if !mdmUnreadable, savedServers != servers { try mdm.save(servers) }
 
         let before = (savedOrgs ?? []).map(CheckpointConnection.apple) + (savedServers ?? []).map(CheckpointConnection.mdm)
         let ids = Set(before.map(\.id) + records.map(\.id))
@@ -264,9 +316,10 @@ final class CheckpointConnectionStorage: ConnectionStorage {
         }
     }
 
+    /// The unreadable list already has its copy (`load`).
     func backUpOnce() throws {
-        try apple.backUpOnce()
-        try mdm.backUpOnce()
+        if !appleUnreadable { try apple.backUpOnce() }
+        if !mdmUnreadable { try mdm.backUpOnce() }
     }
 
     /// Copies only the list that can't be read.

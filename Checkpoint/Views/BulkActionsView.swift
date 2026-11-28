@@ -19,6 +19,10 @@ struct BulkActionsView: View {
     @State private var isWorking = false
     @State private var errorMessage: String?
     @State private var pending: PendingAction?
+    /// The selection as it was when the pending dialog was asked: the dialog
+    /// shows these devices and the action goes to them, even when rows load
+    /// or change while it is open.
+    @State private var pendingReports: [DeviceReport] = []
     /// A confirmation with something to type (a PIN, the number of devices).
     @State private var typed: TypedConfirmation?
 
@@ -276,25 +280,25 @@ struct BulkActionsView: View {
         let capabilities = actionConnection?.capabilities ?? model.mdmCapabilities
         if capabilities.contains(.sites), managedCount > 0, !actionSites.isEmpty {
             bulkPicker("Site", selection: $siteSelection, currentState: currentSiteState, noneLabel: "None", options: actionSites.map { ($0.id, $0.name) })
-            Button(counted("Apply Site", siteMoveCount)) { pending = .applySite }
+            Button(counted("Apply Site", siteMoveCount)) { ask(.applySite) }
                 .disabled(siteSelection == .mixed || siteSelection == currentSiteState || siteMoveCount == 0)
         }
         if capabilities.contains(.locations), managedCount > 0, !actionLocations.isEmpty {
             bulkPicker("Location", selection: $locationSelection, currentState: currentLocationState, noneLabel: "None", options: actionLocations.map { ($0.id, $0.name) })
-            Button(counted("Apply Location", locationMoveCount)) { pending = .applyLocation }
+            Button(counted("Apply Location", locationMoveCount)) { ask(.applyLocation) }
                 .disabled(locationSelection.appliedID == nil || locationSelection == .mixed || locationSelection == currentLocationState
                           || locationMoveCount == 0)
         }
         if capabilities.contains(.prestageScope) {
             if computerCount > 0 {
                 bulkPicker("Computer PreStage", selection: $computerPrestageSelection, currentState: currentPrestageState(kind: .computer), noneLabel: "None", options: prestageOptions(kind: .computer).map { ($0.id, $0.displayName) })
-                Button(counted("Apply PreStage", prestageMoveCount(.computer))) { pending = .applyComputerPrestage }
+                Button(counted("Apply PreStage", prestageMoveCount(.computer))) { ask(.applyComputerPrestage) }
                     .disabled(computerPrestageSelection == .mixed || computerPrestageSelection == currentPrestageState(kind: .computer)
                               || prestageMoveCount(.computer) == 0)
             }
             if mobileCount > 0 {
                 bulkPicker("Mobile Device PreStage", selection: $mobilePrestageSelection, currentState: currentPrestageState(kind: .mobileDevice), noneLabel: "None", options: prestageOptions(kind: .mobileDevice).map { ($0.id, $0.displayName) })
-                Button(counted("Apply PreStage", prestageMoveCount(.mobileDevice))) { pending = .applyMobilePrestage }
+                Button(counted("Apply PreStage", prestageMoveCount(.mobileDevice))) { ask(.applyMobilePrestage) }
                     .disabled(mobilePrestageSelection == .mixed || mobilePrestageSelection == currentPrestageState(kind: .mobileDevice)
                               || prestageMoveCount(.mobileDevice) == 0)
             }
@@ -306,9 +310,9 @@ struct BulkActionsView: View {
         ) {
             guard let confirmation = model.deleteConfirmation(reports: reports) else { return }
             if confirmation.needsTyping {
-                typed = TypedConfirmation(confirmation: confirmation, action: .deleteRecord)
+                typed = TypedConfirmation(confirmation: confirmation, action: .deleteRecord, reports: reports)
             } else {
-                pending = .deleteRecord
+                ask(.deleteRecord)
             }
         }
         .disabled(managedCount == 0)
@@ -318,9 +322,9 @@ struct BulkActionsView: View {
     private func requestCommand(_ command: MDMCommand) {
         guard let confirmation = model.commandConfirmation(command, reports: reports) else { return }
         if confirmation.needsTyping {
-            typed = TypedConfirmation(confirmation: confirmation, action: .command(command))
+            typed = TypedConfirmation(confirmation: confirmation, action: .command(command), reports: reports)
         } else {
-            pending = .command(command)
+            ask(.command(command))
         }
     }
 
@@ -378,6 +382,12 @@ struct BulkActionsView: View {
                 LabeledContent("Mobile Devices", value: "\(mobileCount)")
                 LabeledContent("In \(model.appleScopeLabel)", value: "\(abmCount)")
                 LabeledContent("With \(model.readsAllConnections ? "MDM" : model.mdmProduct.label) Record", value: "\(managedCount)")
+                if model.isLoading {
+                    // Why the actions below are dimmed; the status bar has the progress.
+                    Text("Actions are available once the rows finish loading.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section(model.appleScopeLabel) { appleSection }
             // One Jamf Pro group, mirroring the device inspector. Each device
@@ -402,9 +412,9 @@ struct BulkActionsView: View {
                            role: .destructive) {
                         let confirmation = model.staleRemovalConfirmation(reports: reports)
                         if confirmation.needsTyping {
-                            typed = TypedConfirmation(confirmation: confirmation, action: .removeStaleRecords)
+                            typed = TypedConfirmation(confirmation: confirmation, action: .removeStaleRecords, reports: reports)
                         } else {
-                            pending = .removeStaleRecords
+                            ask(.removeStaleRecords)
                         }
                     }
                 }
@@ -412,7 +422,10 @@ struct BulkActionsView: View {
             Section("MDM Commands") { commandsSection }
         }
         .formStyle(.grouped)
-        .disabled(isWorking)
+        // Also while a lookup or the refresh after an Apple write runs: the
+        // selection's rows are still changing (the status bar shows the
+        // progress), and a count confirmed now could be stale when sent.
+        .disabled(isWorking || model.isLoading)
         .overlay {
             if isWorking {
                 ProgressView().accessibilityLabel("In progress")
@@ -430,7 +443,7 @@ struct BulkActionsView: View {
         }
         .onChange(of: reportIDs) { syncSelections() }
         // The Device menu offers the same actions.
-        .focusedSceneValue(\.deviceActions, deviceMenu)
+        .focusedSceneValue(\.deviceActions, isWorking || model.isLoading ? deviceMenu.dimmed : deviceMenu)
         .onChange(of: currentMDMState) { _, newValue in mdmSelection = newValue }
         .onChange(of: currentPrestageState(kind: .computer)) { _, newValue in computerPrestageSelection = newValue }
         .onChange(of: currentPrestageState(kind: .mobileDevice)) { _, newValue in mobilePrestageSelection = newValue }
@@ -446,7 +459,7 @@ struct BulkActionsView: View {
         }
         .sheet(item: $typed) { item in
             CommandConfirmationSheet(confirmation: item.confirmation) { approval in
-                perform(item.action, approval: approval)
+                perform(item.action, on: item.reports, approval: approval)
             }
         }
         .confirmationDialog(
@@ -522,17 +535,21 @@ struct BulkActionsView: View {
 
     // How many devices each move would change, as the model sends it:
     // devices already there are skipped, so they aren't counted.
-    private var siteMoveCount: Int {
+    private var siteMoveCount: Int { siteMoveCount(in: reports) }
+
+    private func siteMoveCount(in reports: [DeviceReport]) -> Int {
         model.siteMoves(reports, to: siteSelection.appliedID ?? "-1").count
     }
 
-    private var locationMoveCount: Int {
+    private var locationMoveCount: Int { locationMoveCount(in: reports) }
+
+    private func locationMoveCount(in reports: [DeviceReport]) -> Int {
         locationSelection.appliedID.map { model.locationMoves(reports, to: $0).count } ?? 0
     }
 
-    private func prestageMoveCount(_ kind: DeviceKind) -> Int {
+    private func prestageMoveCount(_ kind: DeviceKind, in reports: [DeviceReport]? = nil) -> Int {
         let choice = kind == .computer ? computerPrestageSelection : mobilePrestageSelection
-        return model.prestageMoves(reports, to: choice.appliedID, kind: kind).count
+        return model.prestageMoves(reports ?? self.reports, to: choice.appliedID, kind: kind).count
     }
 
     private func selectedPrestageName(_ choice: BulkChoice, in prestages: [JamfPrestage]) -> String? {
@@ -554,16 +571,18 @@ struct BulkActionsView: View {
 
     /// The pending Apple write's confirmation (JTKit's rules).
     private var appleDialog: MDMCommand.Confirmation? {
-        appleWrite(for: pending).flatMap { model.appleConfirmation($0, reports: reports) }
+        appleWrite(for: pending).flatMap { model.appleConfirmation($0, reports: pendingReports) }
     }
 
-    /// Asks before an Apple write: a sheet when the number has to be typed,
-    /// otherwise the dialog.
+    /// Asks before an action, for the selection as it is now: a sheet when
+    /// an Apple write's number has to be typed, otherwise the dialog.
     private func ask(_ action: PendingAction) {
-        if let write = appleWrite(for: action), let confirmation = model.appleConfirmation(write, reports: reports),
+        let asked = reports
+        if let write = appleWrite(for: action), let confirmation = model.appleConfirmation(write, reports: asked),
            confirmation.needsTyping {
-            typed = TypedConfirmation(confirmation: confirmation, action: .apple(write))
+            typed = TypedConfirmation(confirmation: confirmation, action: .apple(write), reports: asked)
         } else {
+            pendingReports = asked
             pending = action
         }
     }
@@ -574,26 +593,26 @@ struct BulkActionsView: View {
             (appleDialog?.title).map { $0 + "?" } ?? ""
         case .applyComputerPrestage:
             if let name = selectedPrestageName(computerPrestageSelection, in: actionPrestages(kind: .computer)) {
-                "Move \(count(prestageMoveCount(.computer))) to PreStage “\(name)”?"
+                "Move \(count(prestageMoveCount(.computer, in: pendingReports))) to PreStage “\(name)”?"
             } else {
-                "Remove \(count(prestageMoveCount(.computer))) from Their PreStage?"
+                "Remove \(count(prestageMoveCount(.computer, in: pendingReports))) from Their PreStage?"
             }
         case .applyMobilePrestage:
             if let name = selectedPrestageName(mobilePrestageSelection, in: actionPrestages(kind: .mobileDevice)) {
-                "Move \(count(prestageMoveCount(.mobileDevice))) to PreStage “\(name)”?"
+                "Move \(count(prestageMoveCount(.mobileDevice, in: pendingReports))) to PreStage “\(name)”?"
             } else {
-                "Remove \(count(prestageMoveCount(.mobileDevice))) from Their PreStage?"
+                "Remove \(count(prestageMoveCount(.mobileDevice, in: pendingReports))) from Their PreStage?"
             }
         case .applySite:
-            "Move \(count(siteMoveCount)) to Site “\(selectedSiteName)”?"
+            "Move \(count(siteMoveCount(in: pendingReports))) to Site “\(selectedSiteName)”?"
         case .applyLocation:
-            "Move \(count(locationMoveCount)) to Location “\(selectedLocationName)”?"
+            "Move \(count(locationMoveCount(in: pendingReports))) to Location “\(selectedLocationName)”?"
         case .deleteRecord:
-            (model.deleteConfirmation(reports: reports)?.title).map { $0 + "?" } ?? ""
+            (model.deleteConfirmation(reports: pendingReports)?.title).map { $0 + "?" } ?? ""
         case .removeStaleRecords:
-            model.staleRemovalConfirmation(reports: reports).title + "?"
+            model.staleRemovalConfirmation(reports: pendingReports).title + "?"
         case .command(let command):
-            (model.commandConfirmation(command, reports: reports)?.title ?? command.title(for: actionProduct)) + "?"
+            (model.commandConfirmation(command, reports: pendingReports)?.title ?? command.title(for: actionProduct)) + "?"
         case nil:
             ""
         }
@@ -618,11 +637,11 @@ struct BulkActionsView: View {
         case .applyLocation:
             "The device records move to the other location. Their groups and the profiles scoped to them are re-evaluated for the new location. Jamf School accepts twenty devices per request, so a larger selection is sent in batches."
         case .deleteRecord:
-            model.deleteConfirmation(reports: reports)?.dialogMessage ?? actionProduct.removeRecordConsequence
+            model.deleteConfirmation(reports: pendingReports)?.dialogMessage ?? actionProduct.removeRecordConsequence
         case .removeStaleRecords:
-            model.staleRemovalConfirmation(reports: reports).dialogMessage
+            model.staleRemovalConfirmation(reports: pendingReports).dialogMessage
         case .command(let command):
-            model.commandConfirmation(command, reports: reports)?.dialogMessage ?? command.message(for: actionProduct)
+            model.commandConfirmation(command, reports: pendingReports)?.dialogMessage ?? command.message(for: actionProduct)
         case nil:
             ""
         }
@@ -630,32 +649,34 @@ struct BulkActionsView: View {
 
     @ViewBuilder
     private var dialogActions: some View {
+        let asked = pendingReports
         switch pending {
         case .applyMDM, .unassignMDM, .release, .scheduleMigration, .updateDeadline, .cancelMigration:
             if let write = appleWrite(for: pending), let confirmation = appleDialog {
                 Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
-                    run { try await model.perform(write, reports: reports) }
+                    let approval = try? confirmation.approve()
+                    run { try await model.perform(write, reports: asked, approval: approval) }
                 }
             }
         case .applyComputerPrestage:
             Button("Change PreStage") {
-                run { try await model.setPrestage(reports: reports, to: computerPrestageSelection.appliedID, kind: .computer) }
+                run { try await model.setPrestage(reports: asked, to: computerPrestageSelection.appliedID, kind: .computer) }
             }
         case .applyMobilePrestage:
             Button("Change PreStage") {
-                run { try await model.setPrestage(reports: reports, to: mobilePrestageSelection.appliedID, kind: .mobileDevice) }
+                run { try await model.setPrestage(reports: asked, to: mobilePrestageSelection.appliedID, kind: .mobileDevice) }
             }
         case .applySite:
             Button("Change Site") {
                 let siteID = siteSelection.appliedID ?? "-1"
-                run { try await model.setSite(reports: reports, to: siteID) }
+                run { try await model.setSite(reports: asked, to: siteID) }
             }
         case .applyLocation:
             Button("Change Location") {
                 let locationID = locationSelection.appliedID
                 run {
                     guard let locationID else { return }
-                    try await model.setLocation(reports: reports, to: locationID)
+                    try await model.setLocation(reports: asked, to: locationID)
                 }
             }
         case .deleteRecord:
@@ -663,17 +684,17 @@ struct BulkActionsView: View {
                 actionProduct.removeRecordActionPlural,
                 role: .destructive
             ) {
-                let approval = try? model.deleteConfirmation(reports: reports)?.approve()
-                run { try await model.deleteMDMRecord(reports: reports, approval: approval) }
+                let approval = try? model.deleteConfirmation(reports: asked)?.approve()
+                run { try await model.deleteMDMRecord(reports: asked, approval: approval) }
             }
         case .removeStaleRecords:
             Button("Remove Stale Records", role: .destructive) {
-                let approval = try? model.staleRemovalConfirmation(reports: reports).approve()
-                run { try await model.removeStaleRecords(reports: reports, approval: approval) }
+                let approval = try? model.staleRemovalConfirmation(reports: asked).approve()
+                run { try await model.removeStaleRecords(reports: asked, approval: approval) }
             }
         case .command(let command):
             Button(command.title(for: actionProduct), role: command.isDestructive ? .destructive : nil) {
-                execute(command, approval: try? model.commandConfirmation(command, reports: reports)?.approve())
+                execute(command, on: asked, approval: try? model.commandConfirmation(command, reports: asked)?.approve())
             }
         case nil:
             EmptyView()
@@ -690,17 +711,19 @@ struct BulkActionsView: View {
         locationSelection = currentLocationState
     }
 
-    /// What a typed confirmation confirmed, with its approval.
-    private func perform(_ action: TypedConfirmation.Action, approval: MDMCommand.Confirmation.Approval) {
+    /// What a typed confirmation confirmed, with its approval, for the
+    /// devices it was asked for.
+    private func perform(_ action: TypedConfirmation.Action, on reports: [DeviceReport],
+                         approval: MDMCommand.Confirmation.Approval) {
         switch action {
-        case .command(let command): execute(command, approval: approval)
+        case .command(let command): execute(command, on: reports, approval: approval)
         case .deleteRecord: run { try await model.deleteMDMRecord(reports: reports, approval: approval) }
         case .removeStaleRecords: run { try await model.removeStaleRecords(reports: reports, approval: approval) }
-        case .apple(let write): run { try await model.perform(write, reports: reports) }
+        case .apple(let write): run { try await model.perform(write, reports: reports, approval: approval) }
         }
     }
 
-    private func execute(_ command: MDMCommand, approval: MDMCommand.Confirmation.Approval?) {
+    private func execute(_ command: MDMCommand, on reports: [DeviceReport], approval: MDMCommand.Confirmation.Approval?) {
         let product = actionProduct
         runReporting {
             let sent = try await model.sendCommand(command, reports: reports, approval: approval)
@@ -718,8 +741,10 @@ struct BulkActionsView: View {
     /// Runs an action; a message it returns is shown when it succeeds.
     private func runReporting(_ operation: @escaping () async throws -> String?) {
         isWorking = true
+        model.beginAction()
         model.clearStatus()
         Task {
+            defer { model.endAction() }
             do {
                 // In the window's status bar, not a pop-up to dismiss.
                 if let message = try await operation() { model.report(message) }

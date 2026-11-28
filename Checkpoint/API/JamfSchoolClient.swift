@@ -74,11 +74,6 @@ struct JamfSchoolLocation: Sendable, Identifiable, Hashable {
 /// device record carries is a person, in a school usually a pupil, so it is
 /// not read into Checkpoint at all.
 actor JamfSchoolClient {
-    struct APIError: LocalizedError {
-        let message: String
-        var errorDescription: String? { message }
-    }
-
     private let client: JamfSchool.Client
     /// Refuses every MDM command under tests (a second check after the model's).
     private let commandGuard: ActionGuard
@@ -173,7 +168,7 @@ actor JamfSchoolClient {
     /// The approval comes from the confirmation.
     func send(_ command: MDMCommand, to targets: [MDMCommand.Target],
               approval: MDMCommand.Confirmation.Approval?) async throws -> MDMCommand.Result {
-        try commandGuard.check(command, "\(command.title) (Jamf School client), \(targets.count) device(s)")
+        try commandGuard.check(command, "\(command.title) (Jamf School client), \(LookupModel.deviceCount(targets.count))")
         return try await client.send(command, to: targets, approval: approval)
     }
 

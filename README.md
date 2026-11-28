@@ -59,6 +59,10 @@ An Intune tenant, showing compliance and a single sync time in place of Jamf’s
 - One of: a Jamf Pro server, connected by API client, username and password, or the Platform API gateway; a Jamf School instance, connected by Network ID and API key; or a Microsoft Intune tenant, connected by a Microsoft Entra ID app registration
 - Jamf Pro 11.30+ for the Last Contact attribute
 
+## Installation
+
+Download the latest build from [Releases](../../releases), unzip, and move **Checkpoint.app** to your Applications folder. The app is signed with a Developer ID and notarized by Apple. Once a day the app asks GitHub whether a newer version exists; turn this off with **Check for updates daily** in **Settings › Updates**, or check now with **Checkpoint › Check for Updates…**. Settings has three tabs: General, Connections and Updates.
+
 ## Security
 
 Credentials are stored only on your Mac: secrets in the keychain, under the service `DeviceStatus.secrets`, and non-secret configuration in user defaults. The app is sandboxed, so both live in its own container. Nothing else is written to disk: lookups, Apple snapshots and the activity log are kept in memory for the session.
@@ -73,7 +77,7 @@ The activity log is kept in memory, never written to disk, and never records a s
 
 Open the project in Xcode 27 or later and build the `Checkpoint` scheme (⌘R). The app’s only package dependency is [JTKit](https://github.com/JordyThery/JTKit), the shared package of these apps. Resolving it also downloads Microsoft’s MSAL, which JTKit uses for Intune sign-in and which this app doesn’t link or ship.
 
-## Acknowledgements
+## Credits
 
 Inspired by [asbmutil](https://github.com/rodchristiansen/asbmutil) and [AxMJamfSync](https://github.com/karthikeyan-mac/AxMJamfSync), among many others.
 

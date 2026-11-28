@@ -89,12 +89,12 @@ Every command needs **View MDM command information in Jamf Pro API**, plus the p
 | Clear Passcode | Send Mobile Device Remove Passcode Command |
 | Restart Device | Send Mobile Device Restart Device Command |
 | Shut Down Device | Send Mobile Device Shut Down Command |
-| Update Inventory | Update Inventory for Mobile Devices |
+| Update Inventory | Send Inventory Requests to Mobile Devices |
 | Renew MDM Profile | Send Command to Renew MDM Profile |
 | Send Blank Push | Send Declarative Management Command |
 | Redeploy Jamf Framework | Send Computer Remote Command to Install Package, Read Computer Check-In |
 
-Shut Down is offered for mobile devices only, because Jamf Pro has no equivalent computer privilege.
+Restart and Shut Down are offered for mobile devices only on Jamf Pro for now. Jamf Pro has the computer privileges (Send Computer Restart Command, Send Computer Shut Down Command), and Macs will get both in a later version.
 
 Jamf Pro has no single "Read Computer Groups" privilege: smart and static are separate. Checkpoint lists both kinds together, so granting only one half hides the other from the group picker.
 

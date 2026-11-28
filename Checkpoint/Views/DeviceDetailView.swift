@@ -164,6 +164,20 @@ struct DeviceDetailView: View {
         }
     }
 
+    /// The actions are dimmed while a lookup or the refresh after an Apple
+    /// write runs: the rows they act on are still changing. The status bar
+    /// shows the progress.
+    private var actionsDimmed: Bool { model.isLoading }
+
+    /// The Apple section is titled for the device's own organization's kind
+    /// (Apple Business or Apple School Manager), and for the scope before
+    /// the device is found.
+    private var appleSectionTitle: String {
+        guard let orgID = report.abm.value?.orgID,
+              let org = model.abmOrgs.first(where: { $0.id == orgID }) else { return model.appleScopeLabel }
+        return org.kind.label
+    }
+
     /// The MDM section is titled for the record's product once there is a
     /// record, and for the scope before there is one.
     private var mdmSectionTitle: String {
@@ -192,12 +206,19 @@ struct DeviceDetailView: View {
                 if let url = report.mdm.value?.webURL {
                     Link("Open in \(model.product(for: report).label)", destination: url)
                 }
+                if actionsDimmed {
+                    // Why the actions below are dimmed; the status bar has the progress.
+                    Text("Actions are available once the rows finish loading.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             // Read-only detail and the actions that act on it are kept in
             // separate sections, so the form reads as facts then choices.
-            Section(model.abmKind.label) { abmContent }
+            Section(appleSectionTitle) { abmContent }
             if let info = report.abm.value, !info.isReleased {
                 Section { abmActions(info) }
+                    .disabled(actionsDimmed)
             }
             if let verdict = report.mdmVerdict, let summary = verdict.summary {
                 Section("Finding") {
@@ -216,10 +237,13 @@ struct DeviceDetailView: View {
             // Apple actions above are the ones that apply.
             if let info = report.mdm.value, !info.managedByApple {
                 Section { mdmActions(info) }
+                    .disabled(actionsDimmed)
                 if !localAdmins.isEmpty {
                     Section("Managed Local Administrator Accounts") { localAdminRows }
+                        .disabled(actionsDimmed)
                 }
                 Section("MDM Commands") { commandButtons(info) }
+                    .disabled(actionsDimmed)
             }
             // Records beside the working one, each with the way out that
             // fits its product. This is where a stale record gets cleaned up
@@ -229,6 +253,7 @@ struct DeviceDetailView: View {
                 Section("Also on \(model.connection(for: info)?.displayName ?? "another connection")") {
                     otherRecordRows(info)
                 }
+                .disabled(actionsDimmed)
             }
         }
         .formStyle(.grouped)
@@ -242,7 +267,7 @@ struct DeviceDetailView: View {
         }
         .onAppear(perform: syncSelections)
         // The Device menu offers the same actions.
-        .focusedSceneValue(\.deviceActions, deviceMenu)
+        .focusedSceneValue(\.deviceActions, isWorking || actionsDimmed ? deviceMenu.dimmed : deviceMenu)
         // Keyed on resolution as well as the serial: a row selected while its
         // lookup is still running resolves without changing serial, and the
         // fetch must re-run once there is a record to fetch detail for.
@@ -303,7 +328,7 @@ struct DeviceDetailView: View {
         }
         .sheet(item: $typed) { item in
             CommandConfirmationSheet(confirmation: item.confirmation) { approval in
-                if case .command(let command) = item.action { execute(command, approval: approval) }
+                if case .command(let command) = item.action { execute(command, on: item.reports, approval: approval) }
             }
         }
         .confirmationDialog(
@@ -424,7 +449,9 @@ struct DeviceDetailView: View {
         case .applyMDM, .unassignMDM, .release, .scheduleMigration, .updateDeadline, .cancelMigration:
             if let write = pendingAppleWrite, let confirmation = appleDialog {
                 Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
-                    run { try await model.perform(write, reports: [report]) }
+                    let approval = try? confirmation.approve()
+                    let asked = report
+                    run { try await model.perform(write, reports: [asked], approval: approval) }
                 }
             }
         case .applyPrestage:
@@ -1348,7 +1375,7 @@ struct DeviceDetailView: View {
                 }
             }
         }
-        // Destructive action last, matching Release in the Apple Business block.
+        // Destructive action last, matching Release in the Apple block.
         Button(model.product(for: report).removeRecordAction, role: .destructive) { pending = .deleteRecord }
     }
 
@@ -1487,7 +1514,7 @@ struct DeviceDetailView: View {
     private func requestCommand(_ command: MDMCommand) {
         guard let confirmation = model.commandConfirmation(command, reports: [report]) else { return }
         if confirmation.needsTyping {
-            typed = TypedConfirmation(confirmation: confirmation, action: .command(command))
+            typed = TypedConfirmation(confirmation: confirmation, action: .command(command), reports: [report])
         } else {
             pending = .command(command)
         }
@@ -1551,9 +1578,13 @@ struct DeviceDetailView: View {
         }
     }
 
-    private func execute(_ command: MDMCommand, approval: MDMCommand.Confirmation.Approval?) {
+    /// Sends to the devices the confirmation was asked for (`reports`, kept
+    /// when it was shown), else to this device as it is now.
+    private func execute(_ command: MDMCommand, on reports: [DeviceReport]? = nil,
+                         approval: MDMCommand.Confirmation.Approval?) {
+        let asked = reports ?? [report]
         run(successMessage: "\(command.title(for: model.product(for: report))): sent to \(report.serial) in \(model.product(for: report).label).") {
-            try await model.sendCommand(command, reports: [report], approval: approval)
+            try await model.sendCommand(command, reports: asked, approval: approval)
         }
     }
 
@@ -1574,8 +1605,10 @@ struct DeviceDetailView: View {
 
     private func run(successMessage: String? = nil, _ operation: @escaping () async throws -> Void) {
         isWorking = true
+        model.beginAction()
         model.clearStatus()
         Task {
+            defer { model.endAction() }
             do {
                 try await operation()
                 // In the window's status bar, not a pop-up to dismiss.

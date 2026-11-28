@@ -15,13 +15,16 @@ nonisolated enum Stopping {
     }
 }
 
-/// A command run that was stopped: what was sent and what wasn't. Shown in
-/// the status bar, not as a failure: the devices sent to received it.
+/// A run that was stopped: what was done and what wasn't ("Stopped: 3 sent,
+/// 7 not sent.", "Stopped: 3 removed, 7 not removed."). Shown in the status
+/// bar, not as a failure: what was done is done.
 nonisolated struct StoppedRun: LocalizedError, Equatable {
     let sent: Int
     let notSent: Int
+    /// "sent" for commands and Apple writes, "removed" or "moved" for record changes.
+    var pastTense = "sent"
 
-    var errorDescription: String? { "Stopped: \(sent) sent, \(notSent) not sent." }
+    var errorDescription: String? { "Stopped: \(sent) \(pastTense), \(notSent) not \(pastTense)." }
 }
 
 /// An error as the app says it: the plain sentence for a stop, else its own text.
