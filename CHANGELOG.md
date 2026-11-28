@@ -1,48 +1,15 @@
 # Changelog
 
-## 2.11.0 — 2026-11-27
+## 2.11.0 — 2026-11-28
 
-### Actions
-
-- **Every action goes to exactly the devices its confirmation showed,**
-  including Release, Assign, Unassign and the migration actions, even when
-  rows are still loading while the confirmation is open.
-- **While a lookup runs, the inspector’s actions and the Device menu are
-  dimmed,** and the inspector says why, so an action can’t start on rows that
-  are still changing. Likewise, no lookup starts while an action runs.
-- **An Apple action ends as soon as Apple has done its part.** The changed
-  devices are read again afterwards, with the progress in the status bar,
-  instead of keeping the inspector busy for minutes after a large change.
-- **Stop ends a record deletion and a site move** at that point: the records
-  after it are left as they are, and the status bar says how many were done
-  (“Stopped: 3 removed, 37 not removed.”). The activity log records it as a
-  warning, not a failure.
-- **An Apple action stopped while Checkpoint waits for Apple’s answer** is
-  recorded as sent, with a note to check the devices, not as failed.
-- **A PreStage change that fails part of the way** says which devices were
-  removed and that the rest weren’t changed.
-- **Pressing Return in the serial number field** no longer starts a second
-  lookup while one is running.
-
-### Wording
-
-- **A selection without MDM records** now says so, instead of calling the
-  devices enrolled in Apple’s built-in device management.
-- **The inspector’s Apple section** is titled for the device’s own
-  organization (Apple Business or Apple School Manager), and the filter for
-  devices without a record reads “No MDM record” across several connections.
-- **A stopped lookup** shows “Stopped” in its cells instead of a generic error.
-
-### Connections
-
-- **If one of the saved lists can’t be read,** the other still loads.
-  Settings › Connections says which list has the problem, and nothing is
-  saved over it.
-
-### Documentation
-
-- Corrected the Jamf Pro privilege for Update Inventory: “Send Inventory
-  Requests to Mobile Devices”.
+- Every action goes to exactly the devices its confirmation showed, including Release, Assign, Unassign and the migration actions, even while rows are still loading.
+- While a lookup runs, the inspector's actions and the Device menu are dimmed, with a note saying why; no lookup starts while an action runs.
+- An Apple action ends as soon as Apple has done its part; the changed devices are read again afterwards, with the progress in the status bar.
+- Stop ends a record deletion or site move at that point and says how many were done; the activity log records it as a warning.
+- An Apple action stopped while waiting for Apple's answer is recorded as sent, not as failed.
+- Clearer messages for a PreStage change that fails part of the way, a selection without MDM records, and stopped lookups.
+- If one of the saved connection lists can't be read, the other still loads and Settings says which one has the problem.
+- Corrected Jamf Pro privilege in the documentation: Update Inventory needs "Send Inventory Requests to Mobile Devices".
 
 ## 2.10.0 — 2026-11-02
 
