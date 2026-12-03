@@ -153,9 +153,11 @@ struct ComputerPowerTests {
             try await harness.model.sendCommand(command, reports: [Devices.mac()], approval: nil, notifyingUser: true)
         }
         #expect(harness.server.requests.isEmpty)
-        #expect(throws: TestRun.Refusal.self) {
-            try UnderTestGuards.shared.forConnection(receivesCommands: true).commands.check(command, "\(command)")
-        }
+        // Not through UnderTestGuards.shared: it writes to the log the release check reads.
+        let live = UnderTestGuards(commands: on, appleWrites: on, secretReads: on, recordWrites: on)
+            .forConnection(receivesCommands: true)
+        #expect(throws: TestRun.Refusal.self) { try live.commands.check(command, "\(command)") }
+        #expect(!UnderTest.liveCommands.contains(command))
     }
 }
 
