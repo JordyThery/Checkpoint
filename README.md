@@ -27,6 +27,7 @@ Enter serial numbers — typed, pasted, imported from a text or CSV file, or tak
 | Hardware identifiers | FileVault and passcode state | Installed OS version | Encryption and passcode state |
 | Device history (Apple Business) | Installed OS version and build | Asset tag | Installed OS version |
 | Apple Device Management state (Apple Business) | Department, building and room; asset tag | | |
+| | Setup Assistant, Lockdown Mode and Return to Service state | | |
 | | Device compliance, relayed from its compliance vendor | | |
 | | Software update state, as the device reports it | | |
 | | Declaration status and enforced update target | | |

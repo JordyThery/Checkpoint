@@ -92,6 +92,16 @@ struct ManagedDeviceInfo: Sendable {
     /// Intune only: the device's compliance verdict, already worded for
     /// display. No other product evaluates compliance.
     var complianceSummary: String?
+    /// Jamf Pro only (11.32 and later), nil when Jamf answers null or
+    /// nothing, which is unknown and never false. Waiting in Setup Assistant
+    /// for its configuration (both kinds); Lockdown Mode on (both kinds);
+    /// Return to Service on (iPhone and iPad).
+    var awaitingConfiguration: Bool?
+    var lockdownModeEnabled: Bool?
+    var returnToServiceEnabled: Bool?
+    /// Jamf Pro: why the PreStage scope couldn't be read. The PreStage is
+    /// then unknown, never "None".
+    var prestageReadError: String?
 }
 
 /// A Mac's FileVault state, as reported by inventory.
@@ -108,6 +118,11 @@ struct DiskEncryptionState: Sendable {
     let bootPartitionPercent: Int?
     /// Jamf Pro's assessment of the escrowed personal key, e.g. VALID.
     let recoveryKeyValidity: String?
+    /// Jamf Pro's "FileVault 2 Status" from the OPERATING_SYSTEM section,
+    /// e.g. ALL_ENCRYPTED. Read before the flag when the partition state is
+    /// missing or unknown: unlike the flag, it reports Macs the user
+    /// encrypted.
+    var fileVault2Status: String? = nil
 
     nonisolated enum Status: Sendable {
         case enabled
@@ -120,14 +135,22 @@ struct DiskEncryptionState: Sendable {
 
     var status: Status {
         switch bootPartitionState {
-        case "ENCRYPTED": .enabled
-        case "UNENCRYPTED", "DECRYPTED": .notEnabled
-        case "INELIGIBLE": .ineligible
+        case "ENCRYPTED": return .enabled
+        case "UNENCRYPTED", "DECRYPTED": return .notEnabled
+        case "INELIGIBLE": return .ineligible
         case "ENCRYPTING", "DECRYPTING", "OPTIMIZING", "RESTART_NEEDED",
-             "ENCRYPTING_PAUSED", "DECRYPTING_PAUSED": .inProgress
+             "ENCRYPTING_PAUSED", "DECRYPTING_PAUSED": return .inProgress
         default:
-            // UNKNOWN or absent: the flag is all there is.
-            switch fileVaultEnabled {
+            // UNKNOWN or absent: Jamf Pro's FileVault 2 Status, then the flag.
+            // SOME_ENCRYPTED doesn't say whether the boot volume is, so it
+            // settles nothing.
+            switch fileVault2Status {
+            case "ALL_ENCRYPTED", "BOOT_ENCRYPTED": return .enabled
+            case "NOT_ENCRYPTED": return .notEnabled
+            case "NOT_APPLICABLE": return .ineligible
+            default: break
+            }
+            return switch fileVaultEnabled {
             case true: .enabled
             case false: .notEnabled
             default: .unknown

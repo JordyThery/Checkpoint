@@ -74,6 +74,18 @@ struct DeviceDetailView: View {
         case coverage, activationLock, history, management
     }
 
+    /// The per-device MDM reads that failed, as `appleReadErrors`.
+    /// The failure alert's title for the action that failed.
+    @State private var failureTitle: String?
+    @State private var mdmReadErrors: [MDMRead: String] = [:]
+    /// True while the declarative status is read, so the row shows progress,
+    /// not "Not reported".
+    @State private var isLoadingDDM = false
+
+    private enum MDMRead: Hashable {
+        case passcode, softwareUpdate, compliance, localAdmins
+    }
+
     private enum PendingAction {
         case applyMDM
         case unassignMDM
@@ -199,6 +211,10 @@ struct DeviceDetailView: View {
 
     var body: some View {
         Form {
+            // The last action on this device, also where it was started.
+            if let outcome = model.outcome(for: [report.serial]) {
+                Section { ActionOutcomeRow(outcome: outcome) }
+            }
             Section {
                 LabeledContent("Serial Number") {
                     Text(report.serial).monospaced().textSelection(.enabled)
@@ -241,6 +257,8 @@ struct DeviceDetailView: View {
                 if !localAdmins.isEmpty {
                     Section("Managed Local Administrator Accounts") { localAdminRows }
                         .disabled(actionsDimmed)
+                } else if let message = mdmReadErrors[.localAdmins] {
+                    Section("Managed Local Administrator Accounts") { readFailure(message, alignment: .leading) }
                 }
                 Section("MDM Commands") { commandButtons(info) }
                     .disabled(actionsDimmed)
@@ -300,6 +318,8 @@ struct DeviceDetailView: View {
                 // alone, which clears the clipboard again (SecretPasteboard).
                 Text(secret.value)
                     .font(.title3.monospaced())
+                    // a key or PIN is read one character at a time
+                    .speechSpellsOutCharacters()
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
@@ -319,7 +339,7 @@ struct DeviceDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .alert(
-            "Action Failed",
+            failureTitle ?? "Action Failed",
             isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
         ) {
             Button("OK", role: .cancel) {}
@@ -327,8 +347,10 @@ struct DeviceDetailView: View {
             Text(errorMessage ?? "")
         }
         .sheet(item: $typed) { item in
-            CommandConfirmationSheet(confirmation: item.confirmation) { approval in
-                if case .command(let command) = item.action { execute(command, on: item.reports, approval: approval) }
+            CommandConfirmationSheet(confirmation: item.confirmation) { approval, notifyingUser in
+                if case .command(let command) = item.action {
+                    execute(command, on: item.reports, approval: approval, notifyingUser: notifyingUser)
+                }
             }
         }
         .confirmationDialog(
@@ -451,23 +473,28 @@ struct DeviceDetailView: View {
                 Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
                     let approval = try? confirmation.approve()
                     let asked = report
-                    run { try await model.perform(write, reports: [asked], approval: approval) }
+                    run(successMessage: "\(confirmation.actionTitle): done for \(asked.serial).",
+                        failure: "Couldn’t \(confirmation.actionTitle)") {
+                        try await model.perform(write, reports: [asked], approval: approval)
+                    }
                 }
             }
         case .applyPrestage:
             Button("Change PreStage") {
                 let kind = report.mdm.value?.kind ?? .computer
-                run { try await model.setPrestage(reports: [report], to: prestageSelection, kind: kind) }
+                run(successMessage: "PreStage changed for \(report.serial).", failure: "Couldn’t Change PreStage") {
+                    try await model.setPrestage(reports: [report], to: prestageSelection, kind: kind)
+                }
             }
         case .applySite:
             Button("Change Site") {
                 let siteID = siteSelection
-                run { try await model.setSite(reports: [report], to: siteID) }
+                run(successMessage: "Site changed for \(report.serial).", failure: "Couldn’t Change Site") { try await model.setSite(reports: [report], to: siteID) }
             }
         case .applyLocation:
             Button("Change Location") {
                 let locationID = locationSelection
-                run {
+                run(successMessage: "Location changed for \(report.serial).", failure: "Couldn’t Change Location") {
                     guard let locationID else { return }
                     try await model.setLocation(reports: [report], to: locationID)
                 }
@@ -475,7 +502,11 @@ struct DeviceDetailView: View {
         case .applyAssetTag:
             Button(assetTagField.trimmingCharacters(in: .whitespaces).isEmpty ? "Clear Asset Tag" : "Set Asset Tag") {
                 let tag = assetTagField
-                run { try await model.setAssetTag(tag, for: report) }
+                let cleared = tag.trimmingCharacters(in: .whitespaces).isEmpty
+                run(successMessage: "Asset tag \(cleared ? "cleared" : "set") for \(report.serial).",
+                    failure: cleared ? "Couldn’t Clear Asset Tag" : "Couldn’t Set Asset Tag") {
+                    try await model.setAssetTag(tag, for: report)
+                }
             }
         case .deleteRecord:
             Button(
@@ -483,7 +514,10 @@ struct DeviceDetailView: View {
                 role: .destructive
             ) {
                 let approval = try? model.deleteConfirmation(reports: [report])?.approve()
-                run { try await model.deleteMDMRecord(reports: [report], approval: approval) }
+                run(successMessage: "\(model.product(for: report).removeRecordAction): done for \(report.serial).",
+                    failure: "Couldn’t \(model.product(for: report).removeRecordAction)") {
+                    try await model.deleteMDMRecord(reports: [report], approval: approval)
+                }
             }
         case .removeOtherRecord(let info):
             Button(
@@ -491,7 +525,10 @@ struct DeviceDetailView: View {
                 role: .destructive
             ) {
                 let approval = try? model.recordRemovalConfirmation(info, serial: report.serial).approve()
-                run { try await model.removeRecord(info, serial: report.serial, approval: approval) }
+                let action = (model.connection(for: info)?.product ?? .jamfPro).removeRecordAction
+                run(successMessage: "\(action): done for \(report.serial).", failure: "Couldn’t \(action)") {
+                    try await model.removeRecord(info, serial: report.serial, approval: approval)
+                }
             }
         case .command(let command):
             Button(command.title(for: model.product(for: report)), role: command.isDestructive ? .destructive : nil) {
@@ -548,6 +585,7 @@ struct DeviceDetailView: View {
                 [
                     withTime ? DateFormatting.short(event.dateTime) : DateFormatting.dateOnly(event.dateTime),
                     event.actorName ?? "",
+                    event.context ?? "",
                 ]
                 .filter { !$0.isEmpty }
                 .joined(separator: " · ")
@@ -556,6 +594,8 @@ struct DeviceDetailView: View {
             .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // one VoiceOver stop per event, with its date
+        .accessibilityElement(children: .combine)
     }
 
     /// The complete timeline, paged backwards through the organization's log.
@@ -579,7 +619,9 @@ struct DeviceDetailView: View {
             Spacer()
             doneButton { showingFullHistory = false }
         }
-        .frame(width: 480, height: min(max(180 + CGFloat(historyEvents.count) * 56, 280), 560))
+        // opens at the size its events need, and can be resized
+        .frame(minWidth: 480, idealWidth: 480, minHeight: 280,
+               idealHeight: min(max(180 + CGFloat(historyEvents.count) * 56, 280), 560))
     }
 
     /// Done, closing the sheet with Return and with Escape, as JTKit's
@@ -929,7 +971,9 @@ struct DeviceDetailView: View {
         if capabilities.contains(.compliance), let summary = info.complianceSummary {
             LabeledContent("Compliance", value: summary)
         }
-        if capabilities.contains(.complianceOnDemand), let summary = compliance?.summary {
+        if capabilities.contains(.complianceOnDemand), let message = mdmReadErrors[.compliance] {
+            LabeledContent("Compliance") { readFailure(message) }
+        } else if capabilities.contains(.complianceOnDemand), let summary = compliance?.summary {
             LabeledContent("Compliance") {
                 VStack(alignment: .trailing, spacing: 2) {
                     if compliance?.state == "NON_COMPLIANT" {
@@ -980,6 +1024,23 @@ struct DeviceDetailView: View {
         if let supervised = info.isSupervised {
             LabeledContent("Supervised", value: supervised ? "Yes" : "No")
         }
+        // Jamf Pro 11.32. Null from Jamf reads "Unknown", never No.
+        if capabilities.contains(.setupState) {
+            LabeledContent("Waiting in Setup Assistant") {
+                switch info.awaitingConfiguration {
+                case true?: StatusBadge("Yes", style: .attention)
+                case false?: Text("No").foregroundStyle(.secondary)
+                case nil: Text("Unknown").foregroundStyle(.secondary)
+                }
+            }
+            .help("Jamf Pro reports the device waiting in Setup Assistant for its configuration (awaiting configuration).")
+        }
+        if capabilities.contains(.lockdownMode) {
+            LabeledContent("Lockdown Mode", value: info.lockdownModeEnabled.map { $0 ? "On" : "Off" } ?? "Unknown")
+        }
+        if capabilities.contains(.returnToService), info.kind == .mobileDevice {
+            LabeledContent("Return to Service", value: info.returnToServiceEnabled.map { $0 ? "On" : "Off" } ?? "Unknown")
+        }
         if let encryption = info.encryption {
             encryptionRow(encryption, kind: info.kind)
         }
@@ -996,8 +1057,16 @@ struct DeviceDetailView: View {
             // Always shown for a device with a Jamf Pro record: "no update
             // plan" is itself the answer, and leaving the row out looked like
             // a feature that did not work.
-            softwareUpdateRow(ddm?.softwareUpdate)
-            betaProgramRow(ddm?.softwareUpdate)
+            if let message = mdmReadErrors[.softwareUpdate] {
+                LabeledContent("Software Update") { readFailure(message) }
+            } else if isLoadingDDM {
+                LabeledContent("Software Update") {
+                    ProgressView().accessibilityLabel("In progress").controlSize(.small)
+                }
+            } else {
+                softwareUpdateRow(ddm?.softwareUpdate)
+                betaProgramRow(ddm?.softwareUpdate)
+            }
         }
         if capabilities.contains(.declarations) {
             declarationRows
@@ -1016,13 +1085,15 @@ struct DeviceDetailView: View {
                     switch details.hasPasscode {
                     case true: StatusBadge("Set", style: .success)
                     case false: StatusBadge("Not set", style: .attention)
-                    case nil: Text("—")
+                    case nil: Text("—").accessibilityLabel("Unknown")
                     }
                     if details.passcodeCompliant == false {
                         WarningLabel("Doesn’t meet requirements")
                             .font(.caption)
                     }
                 }
+            } else if let message = mdmReadErrors[.passcode] {
+                readFailure(message)
             } else {
                 ProgressView().accessibilityLabel("In progress").controlSize(.small)
             }
@@ -1328,7 +1399,10 @@ struct DeviceDetailView: View {
             Button("Apply Location") { pending = .applyLocation }
                 .disabled(locationSelection == nil || locationSelection == info.locationID)
         }
-        if capabilities.contains(.prestageScope) {
+        if capabilities.contains(.prestageScope), let error = info.prestageReadError {
+            // unknown, so no picker that would read "None"
+            LabeledContent("PreStage") { readFailure(error) }
+        } else if capabilities.contains(.prestageScope) {
             Picker("PreStage", selection: $prestageSelection) {
                 Text("None").tag(String?.none)
                 ForEach(prestageChoices) { prestage in
@@ -1339,9 +1413,17 @@ struct DeviceDetailView: View {
                 .disabled(prestageSelection == info.prestageID)
         }
         if capabilities.contains(.assetTag) {
+            let tagChanged = assetTagField.trimmingCharacters(in: .whitespaces) != (info.assetTag ?? "")
+            // Return asks the same confirmation as the button
             TextField("Asset Tag", text: $assetTagField, prompt: Text("None"))
+                .onSubmit { if tagChanged { pending = .applyAssetTag } }
+            if tagChanged {
+                Text("Not applied yet: choose Apply Asset Tag or press Return.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Button("Apply Asset Tag") { pending = .applyAssetTag }
-                .disabled(assetTagField.trimmingCharacters(in: .whitespaces) == (info.assetTag ?? ""))
+                .disabled(!tagChanged)
         }
         // Recovery secrets are read on demand and never kept on the report, so
         // they are not fetched by a lookup and do not appear in the table.
@@ -1415,6 +1497,8 @@ struct DeviceDetailView: View {
         compliance = nil
         activationLock = nil
         appleReadErrors = [:]
+        mdmReadErrors = [:]
+        isLoadingDDM = false
         isLoadingActivationLock = report.abm.value?.isReleased == false
         // A read canceled because the selection moved on (the task's ID
         // changed) writes nothing: neither its value nor its cancellation
@@ -1444,8 +1528,12 @@ struct DeviceDetailView: View {
         // server has none of the endpoints below, and a Jamf Pro one carries
         // passcode state in the lookup already.
         if model.capabilities(for: report).contains(.passcodeOnDemand) {
-            let details = await model.jamfSchoolDetails(for: report)
-            if !cancelled() { schoolDetails = details }
+            do {
+                let details = try await model.jamfSchoolDetails(for: report)
+                if !cancelled() { schoolDetails = details }
+            } catch {
+                if !cancelled(error) { mdmReadErrors[.passcode] = describe(error) }
+            }
             return
         }
         appleDetail = nil
@@ -1459,15 +1547,29 @@ struct DeviceDetailView: View {
                 appleReadErrors[.management] = describe(error)
             }
         }
-        let compliance = await model.deviceCompliance(for: report)
-        if cancelled() { return }
-        self.compliance = compliance
+        do {
+            let compliance = try await model.deviceCompliance(for: report)
+            if cancelled() { return }
+            self.compliance = compliance
+        } catch {
+            if cancelled(error) { return }
+            mdmReadErrors[.compliance] = describe(error)
+        }
         // Gated rather than left to the client factory to refuse: a product
         // with no declarative reporting should not be asked in the first
         // place, and the same goes for the recovery secrets below.
         guard model.capabilities(for: report).contains(.declarations) else { return }
-        let ddm = await model.ddmStatus(for: report)
-        if cancelled() { return }
+        isLoadingDDM = true
+        let ddm: JamfDDMStatus?
+        do {
+            ddm = try await model.ddmStatus(for: report)
+            if cancelled() { return }
+        } catch {
+            if cancelled(error) { return }
+            mdmReadErrors[.softwareUpdate] = describe(error)
+            ddm = nil
+        }
+        isLoadingDDM = false
         self.ddm = ddm
         // Both need the status first, and neither is worth a request for a
         // device with nothing declarative to say.
@@ -1484,8 +1586,15 @@ struct DeviceDetailView: View {
         }
         guard report.mdm.value?.kind == .computer,
               model.capabilities(for: report).contains(.recoverySecrets) else { return }
-        let admins = await model.localAdminAccounts(for: report)
-        if cancelled() { return }
+        let admins: [JamfLocalAdminAccount]
+        do {
+            admins = try await model.localAdminAccounts(for: report)
+            if cancelled() { return }
+        } catch {
+            if cancelled(error) { return }
+            mdmReadErrors[.localAdmins] = describe(error)
+            return
+        }
         localAdmins = admins
         if !admins.isEmpty {
             let rotation = await model.localAdminRotationTime(for: report)
@@ -1502,6 +1611,7 @@ struct DeviceDetailView: View {
                 let (value, note) = try await fetch()
                 revealedSecret = RevealedSecret(title: title, value: value, note: note)
             } catch {
+                failureTitle = "Couldn’t Show \(title)"
                 errorMessage = describe(error)
             }
             isWorking = false
@@ -1513,7 +1623,7 @@ struct DeviceDetailView: View {
     /// The command's confirmation, from its button or the Device menu.
     private func requestCommand(_ command: MDMCommand) {
         guard let confirmation = model.commandConfirmation(command, reports: [report]) else { return }
-        if confirmation.needsTyping {
+        if confirmation.opensSheet {
             typed = TypedConfirmation(confirmation: confirmation, action: .command(command), reports: [report])
         } else {
             pending = .command(command)
@@ -1540,7 +1650,7 @@ struct DeviceDetailView: View {
             actions.commands = MDMCommand.commands(for: info.kind, product: product).map { command in
                 let unavailable = model.unavailabilityReason(for: command, reports: [report])
                     ?? command.inapplicabilityReason(for: info)
-                let opensSheet = model.commandConfirmation(command, reports: [report])?.needsTyping == true
+                let opensSheet = model.commandConfirmation(command, reports: [report])?.opensSheet == true
                 return DeviceMenuItem(id: command.rawValue, title: command.title(for: product) + (opensSheet ? "…" : ""),
                                       isDestructive: command.isDestructive,
                                       action: unavailable == nil ? { requestCommand(command) } : nil)
@@ -1556,7 +1666,7 @@ struct DeviceDetailView: View {
             let unavailable = model.unavailabilityReason(for: command, reports: [report])
                 ?? command.inapplicabilityReason(for: info)
             // An ellipsis when it opens a sheet to type into (the PIN).
-            let opensSheet = model.commandConfirmation(command, reports: [report])?.needsTyping == true
+            let opensSheet = model.commandConfirmation(command, reports: [report])?.opensSheet == true
             Button(command.title(for: model.product(for: report)) + (opensSheet ? "…" : ""),
                    role: command.isDestructive ? .destructive : nil) {
                 requestCommand(command)
@@ -1581,10 +1691,12 @@ struct DeviceDetailView: View {
     /// Sends to the devices the confirmation was asked for (`reports`, kept
     /// when it was shown), else to this device as it is now.
     private func execute(_ command: MDMCommand, on reports: [DeviceReport]? = nil,
-                         approval: MDMCommand.Confirmation.Approval?) {
+                         approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) {
         let asked = reports ?? [report]
-        run(successMessage: "\(command.title(for: model.product(for: report))): sent to \(report.serial) in \(model.product(for: report).label).") {
-            try await model.sendCommand(command, reports: asked, approval: approval)
+        let title = command.title(for: model.product(for: report)) + (notifyingUser ? " (asking the user)" : "")
+        run(successMessage: "\(title): sent to \(report.serial) in \(model.product(for: report).label).",
+            failure: "Couldn’t Send \(command.title(for: model.product(for: report)))") {
+            try await model.sendCommand(command, reports: asked, approval: approval, notifyingUser: notifyingUser)
         }
     }
 
@@ -1603,7 +1715,10 @@ struct DeviceDetailView: View {
         locationSelection = current.mdm.value?.locationID
     }
 
-    private func run(successMessage: String? = nil, _ operation: @escaping () async throws -> Void) {
+    /// - Parameter failure: the alert's title when it fails, e.g.
+    ///   "Couldn’t Change Site"; "Action Failed" without one.
+    private func run(successMessage: String? = nil, failure: String? = nil, _ operation: @escaping () async throws -> Void) {
+        failureTitle = failure
         isWorking = true
         model.beginAction()
         model.clearStatus()
@@ -1612,13 +1727,13 @@ struct DeviceDetailView: View {
             do {
                 try await operation()
                 // In the window's status bar, not a pop-up to dismiss.
-                if let successMessage { model.report(successMessage) }
+                if let successMessage { model.report(successMessage, for: [report.serial]) }
             } catch where Stopping.isStop(error) {
                 // Stopped by the user: said in the status bar, not as a failure.
-                model.report(describe(error))
+                model.report(describe(error), for: [report.serial])
             } catch {
                 errorMessage = describe(error)
-                model.report(describe(error), failed: true)
+                model.report(describe(error), failed: true, for: [report.serial])
             }
             isWorking = false
             syncSelections()

@@ -60,7 +60,7 @@ Create an API client under **Settings › API Roles and Clients**, and grant its
 
 | Feature | Privilege |
 | --- | --- |
-| Device lookup, including managed and supervised state, FileVault state, passcode state and software update state | Read Computers, Read Mobile Devices |
+| Device lookup, including managed and supervised state, FileVault state, passcode state, software update state, and Setup Assistant, Lockdown Mode and Return to Service state | Read Computers, Read Mobile Devices |
 | PreStage display and changes | Read/Update Computer PreStage Enrollments, Read/Update Mobile Device PreStage Enrollments |
 | PreStage filtering per ADE token, and findings across connections | Read Device Enrollment Program Instances |
 | Looking up a group | Read Smart Computer Groups, Read Static Computer Groups, Read Smart Mobile Device Groups, Read Static Mobile Device Groups |
@@ -82,6 +82,8 @@ Every command needs **View MDM command information in Jamf Pro API**, plus the p
 | --- | --- |
 | Lock Computer | Send Computer Remote Lock Command |
 | Wipe Computer | Send Computer Remote Wipe Command |
+| Restart Computer | Send Computer Restart Command |
+| Shut Down Computer | Send Computer Shut Down Command |
 | Remove MDM Profile (Mac) | Send Computer Unmanage Command |
 | Lock Device | Send Mobile Device Remote Lock Command |
 | Wipe Device | Send Mobile Device Remote Wipe Command |
@@ -93,8 +95,6 @@ Every command needs **View MDM command information in Jamf Pro API**, plus the p
 | Renew MDM Profile | Send Command to Renew MDM Profile |
 | Send Blank Push | Send Declarative Management Command |
 | Redeploy Jamf Framework | Send Computer Remote Command to Install Package, Read Computer Check-In |
-
-Restart and Shut Down are offered for mobile devices only on Jamf Pro for now. Jamf Pro has the computer privileges (Send Computer Restart Command, Send Computer Shut Down Command), and Macs will get both in a later version.
 
 Jamf Pro has no single "Read Computer Groups" privilege: smart and static are separate. Checkpoint lists both kinds together, so granting only one half hides the other from the group picker.
 

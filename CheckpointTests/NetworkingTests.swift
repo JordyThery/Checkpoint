@@ -33,7 +33,8 @@ nonisolated enum Laced {
      "userAndLocation":{"email":"SECRET-user@example.com","departmentId":"1"},
      "localUserAccounts":[{"username":"SECRET-local-account"}],
      "certificates":[{"commonName":"SECRET-certificate"}],
-     "security":{"activationLockEnabled":"SECRET-not-requested"},
+     "security":{"activationLockEnabled":true,"lockdownModeEnabled":false},
+     "applications":[{"name":"SECRET-not-requested"}],
      "extensionAttributes":[{"values":["SECRET-ea-top"]}]}]}
     """#
 
@@ -365,7 +366,8 @@ struct RecordedBodyTests {
         let body = try #require(log.entries.first { $0.detail.contains("/computers-inventory") }?.request?.responseBody)
         let page = try #require(try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
         let record = try #require((page["results"] as? [[String: Any]])?.first)
-        #expect(Set(record.keys) == ["id", "udid", "general", "hardware", "diskEncryption", "operatingSystem", "userAndLocation"])
+        #expect(Set(record.keys) == ["id", "udid", "general", "hardware", "diskEncryption", "operatingSystem", "security",
+                                     "userAndLocation"])
         let general = try #require(record["general"] as? [String: Any])
         #expect(general["extensionAttributes"] as? String == Redaction.placeholder)
     }

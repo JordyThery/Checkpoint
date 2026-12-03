@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.12.0 — 2026-12-03
+
+- Restart and Shut Down for Macs on Jamf Pro, directly and over the Platform API. Restart can instead ask the Mac’s user to restart (macOS 11.4 and later), an option in its confirmation that is off by default; the activity log says which was sent.
+- Jamf Pro’s Setup Assistant, Lockdown Mode and Return to Service states in the inspector, and columns and filters for the first two. Across several connections, a device that Apple and Jamf Pro agree on but that is still waiting in Setup Assistant is a finding. A state Jamf Pro doesn’t report reads as Unknown in the inspector.
+- FileVault reads correctly on Macs whose user turned it on, when Jamf Pro’s boot volume state is missing or unknown.
+- The device history names Apple’s newer event categories and types, including access management, roles, identity providers, invitations and webhooks.
+- A read that fails is shown as “Couldn’t load” with the reason, never as an answer: the PreStage column no longer reads “None”, and the inspector’s Software Update, Passcode, Compliance and local administrator rows say when they couldn’t be read. Findings that rest on a token or Apple Device Management read that failed are marked unverified, so Remove Stale Records never acts on them.
+- After a lookup, the status bar says how many devices couldn’t be read, a filter finds them, and Look Up Failed Again reads only those.
+- Edit › Undo Clear brings back the serial list and the results.
+- A search field in the toolbar finds devices by serial number, name or asset tag (Edit › Find Device, ⌘F). Like the filters, it decides which devices an action can reach: a selected device the search hides is no longer selected.
+- The inspector can be hidden and shown without losing the selection, with the toolbar button or View › Show Inspector (⌥⌘I). With nothing selected it says so.
+- The outcome of an action also shows in the inspector that started it, not only in the status bar.
+- Pressing Return in the Asset Tag field asks to apply it; a tag not yet applied is marked.
+- VoiceOver announces the outcome of every action and the messages in the group and order pickers; history rows, revealed keys and table placeholders read more clearly.
+- The order picker says which organization couldn’t be read and offers Read Again; the group picker offers Try Again.
+- Requests to Jamf, Apple and Microsoft identify Checkpoint and its version in the form Jamf recommends.
+
 ## 2.11.0 — 2026-11-28
 
 - Every action goes to exactly the devices its confirmation showed, including Release, Assign, Unassign and the migration actions, even while rows are still loading.

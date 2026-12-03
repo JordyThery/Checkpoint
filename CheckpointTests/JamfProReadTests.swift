@@ -430,7 +430,7 @@ struct SecretTests {
             return nil
         })
         let report = Devices.mac()
-        let accounts = await harness.model.localAdminAccounts(for: report)
+        let accounts = try await harness.model.localAdminAccounts(for: report)
         #expect(accounts == [JamfLocalAdminAccount(username: "admin", guid: "guid-1", source: "MDM")])
         do {
             _ = try await harness.model.localAdminPassword(for: report, account: JamfLocalAdminAccount(username: "jamf", guid: "", source: "JMF"))
@@ -448,7 +448,7 @@ struct SecretTests {
     @Test("Without the LAPS privilege, no accounts are shown")
     func refusedAccounts() async throws {
         let harness = CommandHarness(readServer { _ in .json(403, "{}") })
-        #expect(await harness.model.localAdminAccounts(for: Devices.mac()).isEmpty)
+        #expect(try await harness.model.localAdminAccounts(for: Devices.mac()).isEmpty)
     }
 }
 

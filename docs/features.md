@@ -21,7 +21,9 @@ Double-clicking a row, or the arrow at the end of it, opens the device’s recor
 
 ## MDM commands
 
-**Jamf Pro** — computers: Lock, Renew MDM Profile, Redeploy Jamf Framework, Wipe, Send Blank Push, Remove MDM Profile. Mobile devices: Update Inventory, Lock, Clear Passcode, Restart, Shut Down, Wipe, Remove MDM Profile, Send Blank Push, Renew MDM Profile.
+**Jamf Pro** — computers: Lock, Restart, Shut Down, Renew MDM Profile, Redeploy Jamf Framework, Wipe, Send Blank Push, Remove MDM Profile. Mobile devices: Update Inventory, Lock, Clear Passcode, Restart, Shut Down, Wipe, Remove MDM Profile, Send Blank Push, Renew MDM Profile.
+
+Restart Computer can instead ask the Mac’s user to restart: the confirmation offers **Ask the user to restart**, off by default. The user can restart when it suits them or dismiss the request; a Mac at the login window with no one logged in restarts at once. This needs macOS 11.4 or later; a Mac on an earlier version may restart immediately. Restart and Shut Down work over the [Platform API](platform-api.md) for Macs too.
 
 **Jamf School** — Update Inventory, Restart, Wipe, Remove MDM Profile. Jamf School draws no distinction between computers and mobile devices, so all four reach Macs as well as iPads. Its API defines no lock, shut down or lost mode, and serves clearing a passcode only through a teacher session rather than an administrative one.
 
@@ -59,7 +61,7 @@ Unlike Apple organizations, a device can genuinely have records in several MDMs 
 
 **How the working record is identified.** Apple assigns a device to one MDM server, and the token syncing that server holds exactly the assigned devices. Checkpoint matches the assigned server against each Jamf Pro connection’s ADE tokens — which carry the server’s own identity — and against each connection’s ADE device list, with no configuration needed. Each record also reports how it enrolled; a record that didn’t come through Automated Device Enrollment is flagged in its own right, since enrollment through the assigned server is what ADE guarantees.
 
-**The findings.** A device assigned to one connection whose record lives on another is a **mismatch**. A device with a record on its assigned connection and further records elsewhere has **stale records** when the evidence says so: each extra record’s device is no longer managed there, or it was last heard from before the working record. The stale records are named so they can be removed — each appears in the inspector with its state and that product’s removal, and a multi-selection offers **Remove Stale Records**, which removes exactly the records the findings name, each through its own connection, after one confirmation stating how many go where. Only settled ones: an unverified row is never bulk-removed, and a mismatch isn’t a removal candidate at all, since its one record is where the device actually lives. A device **unassigned in Apple, or released, yet holding a record** is reported as such. And a case the signals can’t settle — both records recently active, Apple’s assignment that couldn’t be read, or an assignment only Intune could confirm — is marked **unverified** rather than guessed: Microsoft’s API doesn’t yet publish which devices an Intune token holds, so Intune’s side rests on each record’s own enrollment. A device in no configured Apple organization isn’t a finding; the Apple column already says so, and its filter finds them.
+**The findings.** A device assigned to one connection whose record lives on another is a **mismatch**. A device whose record and Apple assignment agree, but which Jamf Pro reports as still waiting in Setup Assistant for its configuration, is **waiting in Setup Assistant** — normal for a few minutes during setup, worth a look when it stays; its record is the working one, so it is never a removal candidate. A device with a record on its assigned connection and further records elsewhere has **stale records** when the evidence says so: each extra record’s device is no longer managed there, or it was last heard from before the working record. The stale records are named so they can be removed — each appears in the inspector with its state and that product’s removal, and a multi-selection offers **Remove Stale Records**, which removes exactly the records the findings name, each through its own connection, after one confirmation stating how many go where. Only settled ones: an unverified row is never bulk-removed, and a mismatch isn’t a removal candidate at all, since its one record is where the device actually lives. A device **unassigned in Apple, or released, yet holding a record** is reported as such. And a case the signals can’t settle — both records recently active, Apple’s assignment that couldn’t be read, or an assignment only Intune could confirm — is marked **unverified** rather than guessed: Microsoft’s API doesn’t yet publish which devices an Intune token holds, so Intune’s side rests on each record’s own enrollment. A device in no configured Apple organization isn’t a finding; the Apple column already says so, and its filter finds them.
 
 Enrollment method is history, not presence: a record keeps the method it enrolled with long after the device moves on. So a record is called stale only on evidence of activity or managed state — never on enrollment type alone — and a record whose product reports a last contact of the Unix epoch is read as unknown rather than ancient. Jamf Pro, Jamf School and Intune all report whether a device is still managed.
 
@@ -68,6 +70,10 @@ Enrollment method is history, not presence: a record keeps the method it enrolle
 The first combined lookup also reads each connection’s ADE device list, which on a large Jamf Pro instance can take a minute; it is kept for the session.
 
 All Connections reads two Platform API connections to different environments separately, even when neither has a Jamf Pro web address.
+
+## When a read fails
+
+A device that Apple or the MDM couldn’t read shows “Couldn’t load” with the reason in its tooltip and in the inspector, never an empty answer. When a lookup ends with such devices, the status bar says how many, the filter **Couldn’t be read** finds them, and **Look Up Failed Again** reads only those devices, so the others don’t spend Apple’s per-minute limit again. A PreStage scope that couldn’t be read leaves the PreStage unknown rather than “None”, and a finding that rests on an ADE token or Apple Device Management read that failed is marked unverified, so Remove Stale Records leaves it alone. **Edit › Undo Clear** brings back a list and its results after Clear.
 
 ## Reading in bulk
 
@@ -81,9 +87,17 @@ Jamf School has no request quota and no pagination, and serves the whole instanc
 
 **Intune is read the same way**, for a different reason: Microsoft Graph documents which properties `$filter` accepts and the serial number isn’t among them, so there is no per-serial query to make. The tenant is read once per lookup, a thousand devices per page, and matched locally. Graph throttles per application, and a throttled request is retried after the delay Microsoft asks for, up to three times.
 
+## Searching the results
+
+The search field in the toolbar finds devices whose serial number, name or asset tag contains what you type, ignoring case; **Edit › Find Device** (⌘F) puts the cursor there. It works together with the filters: the list shows the devices that match both, and the count in the status bar says how many. A device the search hides leaves the selection, as with a filter, so an action, a bulk action or Remove Stale Records only ever reaches devices you can see.
+
+## The inspector
+
+Selecting a device shows its details and actions in the inspector on the right; several devices show the bulk actions. The inspector has its own button in the toolbar and **View › Show Inspector** (⌥⌘I): hiding it gives the table the whole window and keeps the selection, and showing it again brings back the same devices. With nothing selected it says to select a device. The outcome of the last action shows at the top of the inspector that started it, as long as the same devices are selected, and in the status bar.
+
 ## Filtering the results
 
-**Filter** narrows the list to devices matching every chosen criterion: Apple organization status, which Apple organization a device is in when several were searched, MDM server, device model, order number, purchase source, PreStage or ADE profile, site or location, department and building, asset tag, installed OS version, compliance state, how long ago the device was added to its Apple organization, last enrolled, reported inventory or made contact, and conditions worth singling out — an expired MDM profile, a migration in progress, FileVault off, no passcode, no longer managed or supervised, a device present in one system and not the other, a record that didn’t enroll through ADE, a record whose device is unassigned in Apple, and, across several connections, records on several of them, a record missing from its assigned connection, or a stale record elsewhere. Combined with Select All, this is how a bulk action is aimed: filter to the devices with an expired profile, select them, renew.
+**Filter** narrows the list to devices matching every chosen criterion: Apple organization status, which Apple organization a device is in when several were searched, MDM server, device model, order number, purchase source, PreStage or ADE profile, site or location, department and building, asset tag, installed OS version, compliance state, how long ago the device was added to its Apple organization, last enrolled, reported inventory or made contact, and conditions worth singling out — an expired MDM profile, a migration in progress, FileVault off, no passcode, no longer managed or supervised, waiting in Setup Assistant, Lockdown Mode on, a device present in one system and not the other, a record that didn’t enroll through ADE, a record whose device is unassigned in Apple, a device that couldn’t be read, and, across several connections, records on several of them, a record missing from its assigned connection, or a stale record elsewhere. Combined with Select All, this is how a bulk action is aimed: filter to the devices with an expired profile, select them, renew.
 
 The menu offers only what the devices in front of you actually use, with a count beside each: a list of Macs shows the four PreStages they are in rather than every PreStage on the server, and the OS versions offered are the ones the devices are running. Criteria that can’t apply to the list are left out — a Jamf School lookup offers a check-in filter but no enrollment or inventory one, having no source for either.
 
@@ -95,7 +109,7 @@ Hiding a device also deselects it, so an action can never reach a device you can
 
 **Sort** by clicking a column header, and reverse it by clicking again. Rows stay in the order the serials were entered until you do. Columns sort by the text they show, so statuses group as they read and version numbers order numerically; the date columns sort by the date itself, treating a device that has never reported one as the least recently seen. Sorting is display only — it changes neither the filter nor the selection.
 
-**Choose columns** by right-clicking the header row, and drag headers to reorder them. Beyond the defaults, more are available hidden: model, order number, purchase source, date added, Wi-Fi MAC address and IMEI from the Apple side; site and [department, building and room](#department-and-building) from Jamf Pro; the asset tag from Jamf Pro and Jamf School; and FileVault, passcode, managed, supervised and compliance state where the product reports them. A lookup across [several connections](#several-mdm-connections-at-once) adds the Connection and Finding columns. Every hidden column reads what the lookup already fetched, so showing one costs nothing, and the arrangement is kept across launches. Serial Number can’t be hidden — it is what identifies the rows — and, as everywhere, a column the connected product has no source for isn’t offered at all.
+**Choose columns** by right-clicking the header row, and drag headers to reorder them. Beyond the defaults, more are available hidden: model, order number, purchase source, date added, Wi-Fi MAC address and IMEI from the Apple side; site and [department, building and room](#department-and-building) from Jamf Pro; the asset tag from Jamf Pro and Jamf School; and FileVault, passcode, managed, supervised and compliance state where the product reports them, plus whether a device awaits configuration in Setup Assistant and whether Lockdown Mode is on (Jamf Pro). A lookup across [several connections](#several-mdm-connections-at-once) adds the Connection and Finding columns. Every hidden column reads what the lookup already fetched, so showing one costs nothing, and the arrangement is kept across launches. Serial Number can’t be hidden — it is what identifies the rows — and, as everywhere, a column the connected product has no source for isn’t offered at all.
 
 ## Activation Lock
 
@@ -147,7 +161,7 @@ Its devices appear in any scope — the service belongs to the Apple organizatio
 
 ## Device history
 
-Apple Business keeps an audit log, and a device’s serial number is a valid subject to ask it about. The inspector’s **History** disclosure shows the device’s life in the organization — added, assigned, unassigned, released, erased, AppleCare changes — each with the date and the administrator who acted, with failures marked. **Show Full History** opens the complete timeline and pages back as far as the log goes.
+Apple Business keeps an audit log, and a device’s serial number is a valid subject to ask it about. The inspector’s **History** disclosure shows the device’s life in the organization — added, assigned, unassigned, released, erased, AppleCare changes — each with the date, the administrator who acted and Apple’s category for the event, with failures marked. Categories and event types Checkpoint doesn’t know yet still read as words. **Show Full History** opens the complete timeline and pages back as far as the log goes.
 
 The disclosure is collapsed and fetches only when opened: Apple allows an organization roughly twenty requests a minute, and selecting a device already spends two of them. The events come from Apple’s own log, so they cover every console and API actor, not just Checkpoint. Apple School Manager’s API has no audit endpoint, so the disclosure is absent there. The activity log masks administrator names in recorded responses, as it masks device owners.
 
@@ -164,6 +178,14 @@ A device with no assignment gets no row, as does an account that can’t read th
 ## Asset tag
 
 Jamf Pro and Jamf School. An editable field in the inspector, a hidden-by-default column, and a filter whose None entry finds the devices that still need tagging. The value arrives with the record the lookup already reads, and setting or clearing it works one device at a time, since a tag identifies a single device. Intune’s API carries no asset tag, so neither the column nor the field is offered there.
+
+## Setup Assistant, Lockdown Mode and Return to Service
+
+Jamf Pro only (11.32 and later). The inspector shows whether a device is **waiting in Setup Assistant** for Jamf Pro to finish its configuration (Jamf’s “awaiting configuration”), whether **Lockdown Mode** is on, and for an iPhone or iPad whether **Return to Service** is on. They arrive with the record the lookup already reads, so they cost no extra request. Where Jamf answers with no value, the row says Unknown rather than No. A device waiting in Setup Assistant can be found with a filter and a hidden column, and across several connections it is a [finding](#several-mdm-connections-at-once). Jamf School and Intune don’t report these states, so neither the rows nor the columns are offered there.
+
+## FileVault state
+
+FileVault comes from the boot volume’s encryption state in Jamf Pro’s inventory. When that state is missing or unknown, Checkpoint reads Jamf Pro’s FileVault 2 Status next, and the FileVault enabled flag only after that: the flag reads Off on a Mac whose user turned FileVault on, even though the disk is encrypted.
 
 ## Recovery secrets
 

@@ -163,7 +163,7 @@ struct DemoModeTests {
         #expect(try await model.fileVaultRecoveryKey(for: report).personalRecoveryKey == DemoJamfProServer.FakeSecret.fileVaultKey)
         #expect(try await model.recoveryLockPassword(for: report) == DemoJamfProServer.FakeSecret.recoveryLock)
         #expect(try await model.deviceLockPIN(for: report) == DemoJamfProServer.FakeSecret.deviceLockPIN)
-        let account = try #require(await model.localAdminAccounts(for: report).first)
+        let account = try #require(try await model.localAdminAccounts(for: report).first)
         #expect(try await model.localAdminPassword(for: report, account: account) == DemoJamfProServer.FakeSecret.localAdminPassword)
         harness.expectUnchanged()
     }

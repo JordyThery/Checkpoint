@@ -279,6 +279,7 @@ func verdictCounts(_ reports: [DeviceReport]) -> String {
         case .assignedElsewhere: kind = "misplaced"
         case .staleElsewhere: kind = "stale elsewhere"
         case .unassignedWithRecords: kind = "unassigned with records"
+        case .waitingInSetup: kind = "waiting in Setup Assistant"
         case .unverified: kind = "unverified"
         case nil: kind = "no finding"
         }

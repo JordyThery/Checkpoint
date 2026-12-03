@@ -93,7 +93,9 @@ nonisolated struct DeviceFilters: Equatable {
             && orderNumber.matches(report.abm.value?.device.orderNumber, hasRecord: report.abm.value != nil)
             && purchaseSource.matches(report.abm.value?.device.purchaseSourceType, hasRecord: report.abm.value != nil)
             && dateAdded.matches(report.abm.value?.device.addedToOrgDateTime, hasRecord: report.abm.value != nil)
-            && prestage.matches(report.mdm.value?.prestageID, hasRecord: report.mdm.value != nil)
+            // an unreadable scope is unknown: neither None nor a PreStage
+            && prestage.matches(report.mdm.value?.prestageID,
+                                hasRecord: report.mdm.value != nil && report.mdm.value?.prestageReadError == nil)
             && site.matches(report.mdm.value?.groupingID, hasRecord: report.mdm.value != nil)
             && department.matches(report.mdm.value?.department, hasRecord: report.mdm.value != nil)
             && building.matches(report.mdm.value?.building, hasRecord: report.mdm.value != nil)
@@ -234,8 +236,14 @@ nonisolated struct DeviceFilters: Equatable {
         case noPasscode
         case notManaged
         case notSupervised
+        /// Jamf Pro 11.32: waiting in Setup Assistant for its configuration.
+        case awaitingConfiguration
+        /// Jamf Pro 11.32: Lockdown Mode on.
+        case lockdownMode
         case notADEEnrolled
         case unassignedWithRecord
+        /// Apple or the MDM couldn't read the device.
+        case readFailed
         case multipleMDMRecords
         case assignedElsewhere
         case staleMDMRecord
@@ -254,8 +262,11 @@ nonisolated struct DeviceFilters: Equatable {
             case .noPasscode: "No passcode set"
             case .notManaged: "No longer managed"
             case .notSupervised: "Not supervised"
+            case .awaitingConfiguration: "Waiting in Setup Assistant"
+            case .lockdownMode: "Lockdown Mode on"
             case .notADEEnrolled: "Not enrolled through ADE"
             case .unassignedWithRecord: "Has a record, unassigned in Apple"
+            case .readFailed: "Couldn’t be read"
             case .multipleMDMRecords: "Records on several connections"
             case .assignedElsewhere: "Record not on the assigned connection"
             case .staleMDMRecord: "Stale record elsewhere"
@@ -294,6 +305,11 @@ nonisolated struct DeviceFilters: Equatable {
                 return report.mdm.value?.isManaged == false
             case .notSupervised:
                 return report.mdm.value?.isSupervised == false
+            case .awaitingConfiguration:
+                // True only: Jamf's null is unknown, never "not waiting".
+                return report.mdm.value?.awaitingConfiguration == true
+            case .lockdownMode:
+                return report.mdm.value?.lockdownModeEnabled == true
             case .notADEEnrolled:
                 // Any record that reached its MDM outside Automated Device
                 // Enrollment. False only: a record reporting no method says
@@ -305,6 +321,10 @@ nonisolated struct DeviceFilters: Equatable {
                 // from the report itself so it works in any scope.
                 guard let abm = report.abm.value, report.mdm.value != nil else { return false }
                 return abm.isReleased || (abm.mdmServerID == nil && !abm.assignmentUnknown)
+            case .readFailed:
+                if case .failed = report.abm { return true }
+                if case .failed = report.mdm { return true }
+                return false
             case .multipleMDMRecords:
                 return !report.otherRecords.isEmpty
             case .assignedElsewhere:
@@ -488,7 +508,7 @@ nonisolated struct FilterOptions {
                 if let id = mdm.prestageID {
                     let name = mdm.prestageName ?? id
                     prestageCounts[id] = (name, (prestageCounts[id]?.count ?? 0) + 1)
-                } else {
+                } else if mdm.prestageReadError == nil {
                     prestageNone += 1
                 }
                 if let id = mdm.groupingID {
@@ -589,6 +609,8 @@ nonisolated struct FilterOptions {
                 case .noPasscode: hasMobileDevices && capabilities.contains(.passcodeState)
                 case .mdmProfileExpired: capabilities.contains(.mdmProfileExpiry)
                 case .notManaged, .notSupervised: capabilities.contains(.managementState)
+                case .awaitingConfiguration: capabilities.contains(.setupState)
+                case .lockdownMode: capabilities.contains(.lockdownMode)
                 // Verdict-backed, so they exist only when connections were
                 // compared; offering them after a single-connection lookup
                 // would hide every device.
@@ -624,5 +646,40 @@ extension ManagedDeviceInfo {
     /// them and the question being asked is the same.
     var groupingID: String? {
         locationID ?? normalizedSiteID
+    }
+}
+
+/// The toolbar's search: part of a serial number, device name or asset tag,
+/// ignoring case and diacritics. Applied with the filters, so what an action
+/// can reach is always what the table shows.
+nonisolated enum DeviceSearch {
+    static func matches(_ report: DeviceReport, query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        // the working record first; another connection's record too, where its
+        // name or tag is the one someone remembers
+        let fields = [report.serial, report.mdm.value?.name, report.mdm.value?.assetTag]
+            + report.otherRecords.flatMap { [$0.name, $0.assetTag] }
+        return fields.compactMap { $0 }.contains { $0.localizedStandardContains(query) }
+    }
+}
+
+/// Which rows the table shows, and which of them a selection reaches: one
+/// place for the rule that nothing hidden, by a filter or the search, is
+/// ever acted on.
+nonisolated enum ResultRows {
+    static func visible(_ reports: [DeviceReport], filters: DeviceFilters, search: String) -> [DeviceReport] {
+        reports.filter { filters.matches($0) && DeviceSearch.matches($0, query: search) }
+    }
+
+    /// The selected rows that are visible, in the list's order: what the
+    /// inspector, the Device menu and every action get.
+    static func selected(_ visible: [DeviceReport], selection: Set<DeviceReport.ID>) -> [DeviceReport] {
+        visible.filter { selection.contains($0.id) }
+    }
+
+    /// The selection without the rows a filter or the search has hidden.
+    static func pruned(_ selection: Set<DeviceReport.ID>, visible: [DeviceReport]) -> Set<DeviceReport.ID> {
+        selection.intersection(Set(visible.map(\.id)))
     }
 }

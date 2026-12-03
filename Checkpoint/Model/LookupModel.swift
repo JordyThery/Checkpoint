@@ -52,6 +52,11 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
     /// management service, or released from the organization, yet records
     /// exist.
     case unassignedWithRecords
+    /// Apple and the records agree, but Jamf Pro reports the device waiting
+    /// in Setup Assistant for its configuration (`awaitingConfiguration`).
+    /// The record is the device's working one, so it is never a stale
+    /// cleanup candidate.
+    case waitingInSetup
     /// The signals disagree, or cannot settle it, and the reason says why.
     case unverified(String)
 
@@ -66,6 +71,8 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
             "Stale record on \(stale.formatted(.list(type: .and)))"
         case .unassignedWithRecords:
             "Unassigned in Apple, yet has an MDM record"
+        case .waitingInSetup:
+            "Waiting in Setup Assistant"
         case .unverified(let reason):
             reason
         }
@@ -75,7 +82,7 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
     /// badge for what could not be settled.
     var isFinding: Bool {
         switch self {
-        case .assignedElsewhere, .staleElsewhere, .unassignedWithRecords: true
+        case .assignedElsewhere, .staleElsewhere, .unassignedWithRecords, .waitingInSetup: true
         case .consistent, .unverified: false
         }
     }
@@ -124,10 +131,11 @@ struct DeviceReport: Identifiable, Sendable {
 extension MDMCommand {
     /// Commands offered for a device kind, in the order they are shown.
     ///
-    /// Restart and Shut Down are mobile only on Jamf Pro for now: Jamf Pro
-    /// has the computer privileges ("Send Computer Restart Command", "Send
-    /// Computer Shut Down Command"), but JTKit sends these two commands to
-    /// mobile devices only; Macs get them once JTKit does.
+    /// Restart and Shut Down reach Macs on Jamf Pro too (JTKit 1.15.0:
+    /// Restart Computer and Shut Down Computer, "Send Computer Restart
+    /// Command" and "Send Computer Shut Down Command"). Restart Computer can
+    /// ask the Mac's user instead of restarting at once, a choice in its
+    /// confirmation sheet.
     ///
     /// Remove MDM Profile is kept clear of Renew MDM Profile, whose name
     /// reads alike though only one of them is destructive.
@@ -152,7 +160,8 @@ extension MDMCommand {
     static func commands(for kind: Checkpoint.DeviceKind, product: MDMProduct = .jamfPro) -> [MDMCommand] {
         switch (product, kind) {
         case (.jamfPro, .computer):
-            [.lockComputer, .renewProfile, .redeployFramework, .wipeComputer, .blankPush, .unmanage]
+            [.lockComputer, .restartComputer, .shutDownComputer, .renewProfile, .redeployFramework, .wipeComputer,
+             .blankPush, .unmanage]
         case (.jamfPro, .mobileDevice):
             [.updateInventory, .lockMobile, .clearPasscode, .restartMobile, .shutDownMobile, .wipeMobile, .unmanage, .blankPush, .renewProfile]
         case (.jamfSchool, .computer):
@@ -169,7 +178,7 @@ extension MDMCommand {
     /// Display order when a mixed selection is shown.
     static let allInDisplayOrder: [MDMCommand] = [
         .updateInventory, .lockComputer, .lockMobile, .clearPasscode,
-        .restartMobile, .shutDownMobile, .renewProfile, .redeployFramework, .blankPush,
+        .restartComputer, .restartMobile, .shutDownComputer, .shutDownMobile, .renewProfile, .redeployFramework, .blankPush,
         .unmanage, .wipeComputer, .wipeMobile,
     ]
 
@@ -200,8 +209,8 @@ extension MDMCommand {
         needsPIN(on: product.commandProduct)
     }
 
-    func message(for product: MDMProduct = .jamfPro) -> String {
-        consequence(on: product.commandProduct)
+    func message(for product: MDMProduct = .jamfPro, notifyingUser: Bool = false) -> String {
+        consequence(on: product.commandProduct, notifyingUser: notifyingUser)
     }
 
     /// The command's name on the product: Intune's own for Sync and Retire.
@@ -1024,6 +1033,15 @@ final class LookupModel {
         statusMessage = nil
     }
 
+    /// Puts back results that Clear removed (Edit › Undo Clear). Refused
+    /// while a lookup or an action runs, which own the table then.
+    @discardableResult
+    func restoreReports(_ saved: [DeviceReport]) -> Bool {
+        guard !isLoading, !isBusy, reports.isEmpty else { return false }
+        reports = saved
+        return true
+    }
+
     /// The outcome of the last action that has no other place to show (a
     /// command sent), for the window's status bar. Replaced by the next one,
     /// and gone when a lookup starts. Each has its own ID, so the same text
@@ -1033,12 +1051,24 @@ final class LookupModel {
         let text: String
         /// An action that failed: shown with a warning symbol (its alert shows too).
         var failed = false
+        /// The serials of the inspector selection the action started from;
+        /// nil for anything else (a lookup's count). That inspector shows it
+        /// too while the same devices are selected.
+        var origin: Set<String>?
     }
 
     private(set) var statusMessage: StatusMessage?
 
-    func report(_ message: String, failed: Bool = false) {
-        statusMessage = StatusMessage(text: message, failed: failed)
+    /// - Parameter serials: the selection the action started from, so its
+    ///   inspector can show the outcome too.
+    func report(_ message: String, failed: Bool = false, for serials: [String]? = nil) {
+        statusMessage = StatusMessage(text: message, failed: failed, origin: serials.map(Set.init))
+    }
+
+    /// The last outcome, when it came from an action on exactly these devices.
+    func outcome(for serials: [String]) -> StatusMessage? {
+        guard let statusMessage, let origin = statusMessage.origin, origin == Set(serials) else { return nil }
+        return statusMessage
     }
 
     /// When an action starts: the last outcome no longer describes what's on screen.
@@ -1254,6 +1284,39 @@ final class LookupModel {
                 addNext()
             }
         }
+        reportFailedRows()
+    }
+
+    /// The rows Apple or the MDM couldn't read (a stopped read included).
+    var failedSerials: [String] {
+        reports.filter { report in
+            if case .failed = report.abm { return true }
+            if case .failed = report.mdm { return true }
+            return false
+        }.map(\.serial)
+    }
+
+    /// Says how many rows couldn't be read, so a long list doesn't hide them.
+    private func reportFailedRows() {
+        let failed = failedSerials.count
+        guard failed > 0 else { return }
+        report("\(failed == 1 ? "1 device" : "\(failed) devices") couldn’t be read.", failed: true)
+    }
+
+    /// Reads the rows that couldn't be read again, and only those: the
+    /// others keep what was read, and Apple's per-minute limit isn't spent
+    /// on them.
+    func lookUpFailedAgain() async {
+        let serials = failedSerials
+        guard !serials.isEmpty, !isBusy else { return }
+        isLoading = true
+        statusMessage = nil
+        completedLookups = 0
+        totalLookups = serials.count
+        await refreshRows(serials, countsProgress: true)
+        totalLookups = 0
+        isLoading = false
+        reportFailedRows()
     }
 
     /// Reads the affected devices again, with Apple's serial number filter,
@@ -1724,7 +1787,10 @@ final class LookupModel {
     /// device at a time, so a bulk lookup would cost a request per device for
     /// a value most rows never show. Intune reports compliance in its tenant
     /// read instead, which is why that one arrives with the lookup.
-    func deviceCompliance(for report: DeviceReport) async -> JamfDeviceCompliance? {
+    ///
+    /// - Throws: a failed read, so the inspector says so; a missing privilege
+    ///   (403) isn't one: the row is left out, as without the integration.
+    func deviceCompliance(for report: DeviceReport) async throws -> JamfDeviceCompliance? {
         guard capabilities(for: report).contains(.complianceOnDemand),
               let info = report.mdm.value,
               let server = connection(for: report),
@@ -1738,7 +1804,19 @@ final class LookupModel {
             deviceComplianceEnabled[server.id] = enabled
             if !enabled { return nil }
         }
-        return try? await jamf.deviceCompliance(kind: info.kind, deviceID: info.recordID)
+        let compliance: JamfDeviceCompliance?
+        do {
+            compliance = try await jamf.deviceCompliance(kind: info.kind, deviceID: info.recordID)
+        } catch where Self.isRefused(error) {
+            compliance = nil
+        }
+        return compliance
+    }
+
+    /// A 403 from Jamf Pro: the connection lacks the privilege, which for an
+    /// optional row means "not shown" rather than a failure.
+    nonisolated static func isRefused(_ error: any Error) -> Bool {
+        (error as? JamfPlatform.APIError)?.status == 403
     }
 
     /// Which ADE token synced a serial, for filtering the PreStage pickers.
@@ -1815,6 +1893,12 @@ final class LookupModel {
         return counts
             .map { (number: $0.key, count: $0.value) }
             .sorted { ($0.count, $1.number) > ($1.count, $0.number) }
+    }
+
+    /// The organizations in scope whose read failed (no snapshot after a
+    /// read), by name: their orders are missing from `abmOrders()`.
+    var unreadOrganizationsInScope: [String] {
+        abmOrgsInScope.filter { abmSnapshots[$0.id] == nil }.map(\.displayName)
     }
 
     /// Every serial on that order across the organizations in scope.
@@ -1977,19 +2061,22 @@ final class LookupModel {
     /// record carries it. So this is read for whichever device is selected,
     /// rather than making every lookup pay a request per device for a value
     /// the table does not show.
-    func jamfSchoolDetails(for report: DeviceReport) async -> JamfSchoolDeviceDetails? {
+    /// - Throws: a failed read, so the Passcode row says so instead of loading forever.
+    func jamfSchoolDetails(for report: DeviceReport) async throws -> JamfSchoolDeviceDetails? {
         guard let info = report.mdm.value, let school = makeJamfSchoolClient(for: report),
               let udid = info.udid, !udid.isEmpty else { return nil }
-        return try? await school.deviceDetails(udid: udid)
+        return try await school.deviceDetails(udid: udid)
     }
 
     /// What the device last reported about itself declaratively: its software
     /// update state and the declarations it has processed. One request serves
     /// both. Nil when it has reported nothing.
-    func ddmStatus(for report: DeviceReport) async -> JamfDDMStatus? {
+    ///
+    /// - Throws: a failed status read, so "Not reported" is never shown for it.
+    func ddmStatus(for report: DeviceReport) async throws -> JamfDDMStatus? {
         guard let info = report.mdm.value, let jamf = makeJamfClient(for: report),
               let managementID = info.managementID, !managementID.isEmpty else { return nil }
-        guard let status = try? await jamf.ddmStatus(managementID: managementID, kind: info.kind) else { return nil }
+        guard let status = try await jamf.ddmStatus(managementID: managementID, kind: info.kind) else { return nil }
         // The status report is still the only source for the software update
         // half, so it is always read. On a gateway connection the platform
         // will also report the declarations as typed JSON, which is worth
@@ -2046,12 +2133,20 @@ final class LookupModel {
 
     /// The managed local administrator accounts for a Mac, or an empty list
     /// when there are none, the device is not a Mac, or the connection lacks
-    /// the privilege. Called during ordinary browsing, so it never throws.
-    func localAdminAccounts(for report: DeviceReport) async -> [JamfLocalAdminAccount] {
+    /// the privilege (403).
+    ///
+    /// - Throws: any other failed read, so the inspector says it couldn't load.
+    func localAdminAccounts(for report: DeviceReport) async throws -> [JamfLocalAdminAccount] {
         guard let info = report.mdm.value, info.kind == .computer,
               let managementID = info.managementID, !managementID.isEmpty,
               let jamf = makeJamfClient(for: report) else { return [] }
-        return (try? await jamf.localAdminAccounts(managementID: managementID)) ?? []
+        let accounts: [JamfLocalAdminAccount]
+        do {
+            accounts = try await jamf.localAdminAccounts(managementID: managementID)
+        } catch where Self.isRefused(error) {
+            accounts = []
+        }
+        return accounts
     }
 
     /// How long after being viewed Jamf Pro rotates a local administrator
@@ -2606,14 +2701,19 @@ final class LookupModel {
     /// The confirmation for a command, by JTKit's rules: the connection named
     /// when it can't be undone, the number typed from two devices, a PIN
     /// twice, and why fewer devices than selected receive it.
-    func commandConfirmation(_ command: MDMCommand, reports: [DeviceReport]) -> MDMCommand.Confirmation? {
+    ///
+    /// - Parameter notifyingUser: Restart Computer asks the Mac's user
+    ///   instead of restarting at once; the message says so.
+    func commandConfirmation(_ command: MDMCommand, reports: [DeviceReport],
+                             notifyingUser: Bool = false) -> MDMCommand.Confirmation? {
         guard let planned = commandPlan(command, reports: reports) else { return nil }
         let product = planned.connection.product
         var confirmation = MDMCommand.Confirmation(
             command, plan: planned.plan, on: product.commandProduct,
             connectionName: planned.connection.displayName,
-            extra: planned.withoutRecord > 0 ? [.noRecord: planned.withoutRecord] : [:])
-        confirmation.message = command.message(for: product)
+            extra: planned.withoutRecord > 0 ? [.noRecord: planned.withoutRecord] : [:],
+            notifyingUser: notifyingUser)
+        confirmation.message = command.message(for: product, notifyingUser: confirmation.notifiesUser)
         confirmation.asksPINTwice = command.needsPIN(product: product)
         return confirmation
     }
@@ -2626,9 +2726,11 @@ final class LookupModel {
     /// - Parameter approval: the answered `commandConfirmation(_:reports:)`,
     ///   which carries the PIN. A command that can't be undone or takes a PIN
     ///   isn't sent without it.
+    /// - Parameter notifyingUser: Restart Computer only, as its confirmation
+    ///   was answered: the Mac's user is asked to restart. Off by default.
     @discardableResult
     func sendCommand(_ command: MDMCommand, reports: [DeviceReport],
-                     approval: MDMCommand.Confirmation.Approval?) async throws -> Int {
+                     approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) async throws -> Int {
         // The connection the records are on, not the one the toolbar shows:
         // actions follow the records.
         if let reason = mdmActionUnavailableReason(for: reports) {
@@ -2653,6 +2755,9 @@ final class LookupModel {
             throw ActionError(message: reason)
         }
         let targets = commandTargets(reports)
+        // The Action entry says whether Restart Computer asked the user or restarted at once.
+        let notifying = notifyingUser && command.canNotifyUser
+        let logTitle = command.title(for: product) + (notifying ? " (asking the user)" : "")
         guard targets.contains(where: { command.applies(to: DeviceKind($0.kind), product: product) }) else {
             throw ActionError(message: "\(command.title(for: product)) doesn’t apply to any of the selected devices.")
         }
@@ -2664,7 +2769,7 @@ final class LookupModel {
             } else if let intune {
                 result = try await intune.send(command, to: targets, approval: approval)
             } else if let jamf {
-                result = try await jamf.send(command, to: targets, approval: approval)
+                result = try await jamf.send(command, to: targets, approval: approval, notifyingUser: notifying)
             } else {
                 result = MDMCommand.Result(command: command.title, outcomes: [])
             }
@@ -2675,18 +2780,18 @@ final class LookupModel {
                 MDMCommand.DeviceOutcome(target: target, outcome: command.applies(to: DeviceKind(target.kind), product: product)
                                          ? .skipped(.stopped) : .skipped(.notApplicable(target.kind)))
             }
-            log.recordCommand(command.title(for: product), outcomes: outcomes,
+            log.recordCommand(logTitle, outcomes: outcomes,
                               service: product.activityService.label, connection: connection.displayName)
             throw StoppedRun(sent: 0, notSent: outcomes.filter { $0.outcome == .skipped(.stopped) }.count)
         } catch {
             // With `failure` set, JTKit writes one "<title> failed — …" entry
             // and uses the outcomes only to list the devices.
-            log.recordCommand(command.title(for: product), outcomes: targets.map { .init(target: $0, outcome: .failed(describe(error))) },
+            log.recordCommand(logTitle, outcomes: targets.map { .init(target: $0, outcome: .failed(describe(error))) },
                               failure: describe(error),
                               service: product.activityService.label, connection: connection.displayName)
             throw error
         }
-        log.recordCommand(command.title(for: product), outcomes: result.outcomes, warning: result.warning,
+        log.recordCommand(logTitle, outcomes: result.outcomes, warning: result.warning,
                           service: product.activityService.label, connection: connection.displayName)
         // Stopped during a wait (JTKit 1.3.2): the devices sent to received it.
         // Said as "Stopped: n sent, m not sent", never as a failure, unless a
@@ -2895,6 +3000,10 @@ final class LookupModel {
         var computerPrestageBySerial: [String: String] = [:]
         var computerPrestageNames: [String: String] = [:]
         var mobilePrestageBySerial: [String: String] = [:]
+        /// Why a PreStage scope read failed, per kind: the records then say
+        /// their PreStage is unknown, never "None".
+        var computerScopeError: String?
+        var mobileScopeError: String?
         var mobilePrestageNames: [String: String] = [:]
         var departmentNames: [String: String] = [:]
         var buildingNames: [String: String] = [:]
@@ -2980,6 +3089,10 @@ final class LookupModel {
         /// Business organization that has the service. Read once per session;
         /// contributes records in combined lookups only.
         var appleManagedByOrg: [UUID: [String: ABMManagedDevice]] = [:]
+        /// Where the evidence behind the findings couldn't be read (ADE
+        /// tokens, Apple Device Management), by name. While any is missing,
+        /// a mismatch or stale finding is unverified, never acted on.
+        var unreadEvidence: [String] = []
     }
 
     /// Builds the clients and snapshots a lookup reads from.
@@ -3091,10 +3204,13 @@ final class LookupModel {
         if context.mdmTargets.count > 1 {
             context.readsAllConnections = true
             for connection in connectionsToRead {
-                context.adeSerialsByConnection[connection.id] = await adeSerials(for: connection)
-                for uuid in await adeServerUUIDs(for: connection) {
+                let serials = await adeSerials(for: connection)
+                let uuids = await adeServerUUIDs(for: connection)
+                context.adeSerialsByConnection[connection.id] = serials ?? []
+                for uuid in uuids ?? [] {
                     context.connectionIDByServerUUID[uuid] = connection.id
                 }
+                if serials == nil || uuids == nil { context.unreadEvidence.append(connection.displayName) }
             }
         }
         // Apple's built-in device management joins as a source of its own
@@ -3106,7 +3222,10 @@ final class LookupModel {
         // inference here.
         for org in context.abmOrgs where org.kind == .business {
             guard let service = (mdmServersByOrg[org.id] ?? []).first(where: \.isAppleManagement) else { continue }
-            let fleet = await appleManagedFleet(for: org)
+            guard let fleet = await appleManagedFleet(for: org) else {
+                context.unreadEvidence.append("Apple Device Management in \(org.name)")
+                continue
+            }
             context.appleManagedByOrg[org.id] = fleet
             context.connectionNames[org.id] = "Apple Device Management"
             context.connectionIDByServerUUID[Self.normalizedServiceID(service.id)] = org.id
@@ -3118,25 +3237,30 @@ final class LookupModel {
     /// The built-in management fleet of one organization, read once per
     /// session. Empty both for an organization without the service and for
     /// one whose service has no enrolled devices.
-    private func appleManagedFleet(for org: ABMOrgContext) async -> [String: ABMManagedDevice] {
+    /// Nil when the read failed: not kept, so the next lookup tries again.
+    private func appleManagedFleet(for org: ABMOrgContext) async -> [String: ABMManagedDevice]? {
         if let cached = appleManagedFleetCache[org.id] { return cached }
-        let fleet = (try? await org.client.appleManagedDevices()) ?? [:]
+        guard let fleet = try? await org.client.appleManagedDevices() else { return nil }
         appleManagedFleetCache[org.id] = fleet
         return fleet
     }
 
     /// ADE serial membership for one connection, read once per session. The
     /// Jamf Pro walk doubles as the PreStage pickers' token map.
-    private func adeSerials(for connection: MDMConnection) async -> Set<String> {
+    /// Nil when the read failed: not kept, so the next lookup tries again.
+    private func adeSerials(for connection: MDMConnection) async -> Set<String>? {
         if let cached = adeSerialsCache[connection.id] { return cached }
         var serials = Set<String>()
         switch connection.product {
         case .jamfPro:
             await loadADEInstances(for: connection)
-            serials = Set((adeInstances[connection.id] ?? [:]).keys)
+            // loadADEInstances keeps only a read that succeeded
+            guard let map = adeInstances[connection.id] else { return nil }
+            serials = Set(map.keys)
         case .jamfSchool:
             if let school = makeJamfSchoolClient(for: connection) {
-                serials = (try? await school.adeSerials()) ?? []
+                guard let read = try? await school.adeSerials() else { return nil }
+                serials = read
             }
         case .intune:
             // Graph v1.0 publishes no per-token device list, so Intune
@@ -3150,10 +3274,12 @@ final class LookupModel {
 
     /// The Apple service IDs a Jamf Pro connection's ADE tokens carry, read
     /// once per session. Empty for the other products, which publish none.
-    private func adeServerUUIDs(for connection: MDMConnection) async -> Set<String> {
+    /// Nil when the read failed: not kept, so the next lookup tries again.
+    private func adeServerUUIDs(for connection: MDMConnection) async -> Set<String>? {
         guard connection.product == .jamfPro else { return [] }
         if let cached = adeServerUUIDsCache[connection.id] { return cached }
-        let raw = (try? await makeJamfClient(for: connection)?.adeServerUUIDs()) ?? []
+        guard let client = makeJamfClient(for: connection) else { return [] }
+        guard let raw = try? await client.adeServerUUIDs() else { return nil }
         let uuids = Set(raw.map(Self.normalizedServiceID))
         adeServerUUIDsCache[connection.id] = uuids
         return uuids
@@ -3176,6 +3302,20 @@ final class LookupModel {
     /// lookup consults per device, and on Jamf Pro the records for `serials`.
     /// Nil when the connection has no usable credentials, which reads as not
     /// configured.
+    /// A read's result or its error, for a lookup's `async let` children.
+    /// One return at the end (swiftlang/swift#93208).
+    nonisolated private static func attempt<Value: Sendable>(
+        _ operation: @Sendable () async throws -> Value
+    ) async -> Result<Value, any Error> {
+        let result: Result<Value, any Error>
+        do {
+            result = .success(try await operation())
+        } catch {
+            result = .failure(error)
+        }
+        return result
+    }
+
     private func makeMDMTarget(for connection: MDMConnection, serials: [String]) async -> MDMTargetContext? {
         var target = MDMTargetContext(
             connectionID: connection.id,
@@ -3194,8 +3334,8 @@ final class LookupModel {
             async let computerPrestages = try? jamf.prestages(family: .computer)
             async let mobileDevicePrestages = try? jamf.prestages(family: .mobileDevice)
             async let siteList = try? jamf.sites()
-            async let computerScope = try? jamf.prestageAssignments(family: .computer)
-            async let mobileScope = try? jamf.prestageAssignments(family: .mobileDevice)
+            async let computerScope = Self.attempt { try await jamf.prestageAssignments(family: .computer) }
+            async let mobileScope = Self.attempt { try await jamf.prestageAssignments(family: .mobileDevice) }
             async let departmentList = try? jamf.departmentNames()
             async let buildingList = try? jamf.buildingNames()
             async let computers = jamf.computers(serials: serials)
@@ -3210,8 +3350,14 @@ final class LookupModel {
             taxonomyByConnection[connection.id] = taxonomy
             target.computerPrestageNames = Dictionary(taxonomy.computerPrestages.map { ($0.id, $0.displayName) }) { first, _ in first }
             target.mobilePrestageNames = Dictionary(taxonomy.mobilePrestages.map { ($0.id, $0.displayName) }) { first, _ in first }
-            target.computerPrestageBySerial = await computerScope ?? [:]
-            target.mobilePrestageBySerial = await mobileScope ?? [:]
+            switch await computerScope {
+            case .success(let scope): target.computerPrestageBySerial = scope
+            case .failure(let error): target.computerScopeError = describe(error)
+            }
+            switch await mobileScope {
+            case .success(let scope): target.mobilePrestageBySerial = scope
+            case .failure(let error): target.mobileScopeError = describe(error)
+            }
             target.departmentNames = await departmentList ?? [:]
             target.buildingNames = await buildingList ?? [:]
             target.siteNames = Dictionary(taxonomy.sites.map { ($0.id, $0.name) }) { first, _ in first }
@@ -3583,7 +3729,21 @@ final class LookupModel {
             }?.connectionID
 
         let resolved = resolve(records, abm: abm.value, expectedID: expectedID, name: name)
-        return (.found(resolved.primary), resolved.others, resolved.verdict)
+        return (.found(resolved.primary), resolved.others,
+                settled(resolved.verdict, unreadEvidence: context.unreadEvidence))
+    }
+
+    /// A mismatch or stale finding rests on the ADE tokens and Apple's
+    /// built-in management. When one of those couldn't be read, it is
+    /// unverified instead, so Remove Stale Records never acts on it.
+    nonisolated static func settled(_ verdict: MDMVerdict?, unreadEvidence: [String]) -> MDMVerdict? {
+        guard !unreadEvidence.isEmpty else { return verdict }
+        switch verdict {
+        case .assignedElsewhere, .staleElsewhere:
+            return .unverified("Couldn’t read \(unreadEvidence.formatted(.list(type: .and))), so this can’t be settled")
+        default:
+            return verdict
+        }
     }
 
     /// Picks the working record among a device's records and classifies the
@@ -3607,7 +3767,7 @@ final class LookupModel {
             ?? mostRecentFirst[0]
         let others = mostRecentFirst.filter { $0.key != primary.key }
 
-        let verdict = classify(
+        var verdict = classify(
             abm: abm,
             primary: primary,
             others: others,
@@ -3615,6 +3775,11 @@ final class LookupModel {
             expectedID: expectedID,
             name: name
         )
+        // Apple and the MDM agree, yet the device hasn't left Setup
+        // Assistant. Unknown (nil) is no finding.
+        if verdict == .consistent && primary.awaitingConfiguration == true {
+            verdict = .waitingInSetup
+        }
         return (primary, others, verdict)
     }
 
@@ -3751,7 +3916,10 @@ final class LookupModel {
                 prestageName: prestageID.map { target.computerPrestageNames[$0] ?? "PreStage \($0)" },
                 webURL: webURL,
                 isManaged: record.isManaged,
-                isSupervised: record.isSupervised
+                isSupervised: record.isSupervised,
+                awaitingConfiguration: record.awaitingConfiguration,
+                lockdownModeEnabled: record.lockdownModeEnabled,
+                prestageReadError: target.computerScopeError
             ))
         }
         if let failure = target.proMobileDevices.failures[upper] { return .failed(failure) }
@@ -3785,7 +3953,11 @@ final class LookupModel {
                 prestageName: prestageID.map { target.mobilePrestageNames[$0] ?? "PreStage \($0)" },
                 webURL: webURL,
                 isManaged: record.isManaged,
-                isSupervised: record.isSupervised
+                isSupervised: record.isSupervised,
+                awaitingConfiguration: record.awaitingConfiguration,
+                lockdownModeEnabled: record.lockdownModeEnabled,
+                returnToServiceEnabled: record.returnToServiceEnabled,
+                prestageReadError: target.mobileScopeError
             ))
         }
         return .notFound

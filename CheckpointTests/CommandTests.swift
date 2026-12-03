@@ -135,7 +135,8 @@ struct CommandAvailabilityTests {
     @Test("Each product offers its commands for each kind of device, in this order")
     func offered() {
         #expect(MDMCommand.commands(for: .computer, product: .jamfPro)
-                == [.lockComputer, .renewProfile, .redeployFramework, .wipeComputer, .blankPush, .unmanage])
+                == [.lockComputer, .restartComputer, .shutDownComputer, .renewProfile, .redeployFramework,
+                    .wipeComputer, .blankPush, .unmanage])
         #expect(MDMCommand.commands(for: .mobileDevice, product: .jamfPro)
                 == [.updateInventory, .lockMobile, .clearPasscode, .restartMobile, .shutDownMobile,
                     .wipeMobile, .unmanage, .blankPush, .renewProfile])
@@ -149,8 +150,8 @@ struct CommandAvailabilityTests {
                 == [.updateInventory, .lockMobile, .clearPasscode, .restartMobile, .shutDownMobile,
                     .wipeMobile, .unmanage])
         #expect(MDMCommand.allInDisplayOrder
-                == [.updateInventory, .lockComputer, .lockMobile, .clearPasscode, .restartMobile,
-                    .shutDownMobile, .renewProfile, .redeployFramework, .blankPush, .unmanage,
+                == [.updateInventory, .lockComputer, .lockMobile, .clearPasscode, .restartComputer, .restartMobile,
+                    .shutDownComputer, .shutDownMobile, .renewProfile, .redeployFramework, .blankPush, .unmanage,
                     .wipeComputer, .wipeMobile])
     }
 

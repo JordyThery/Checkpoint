@@ -50,6 +50,10 @@ struct GroupPickerView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(selectedGroup == nil || isFetchingMembers)
         }
+        // the footer's message is read out when it appears
+        .onChange(of: errorMessage) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
         .frame(width: 460, height: 420)
         .task { await load() }
     }
@@ -60,6 +64,15 @@ struct GroupPickerView: View {
             ProgressView("Loading groups…")
                 .accessibilityLabel("Loading groups")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if groups.isEmpty, let errorMessage {
+            // the real reason, not the empty state's guess
+            ContentUnavailableView {
+                Label("Couldn’t Load Groups", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(errorMessage)
+            } actions: {
+                Button("Try Again") { Task { await load() } }
+            }
         } else if groups.isEmpty {
             ContentUnavailableView(
                 "No Groups",
@@ -79,9 +92,11 @@ struct GroupPickerView: View {
                     // splitting them by kind, so there is no kind to show.
                     Image(systemName: groupIcon(group))
                         .foregroundStyle(.secondary)
+                        .accessibilityLabel(groupKindLabel(group))
                     Text(group.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .help(group.name)
                     Spacer()
                     Text(group.memberCount.map { "\(group.typeLabel) · \(LookupModel.deviceCount($0))" } ?? group.typeLabel)
                         .font(.caption)
@@ -99,6 +114,15 @@ struct GroupPickerView: View {
         }
     }
 
+    /// What the icon shows, for VoiceOver.
+    private func groupKindLabel(_ group: JamfGroup) -> String {
+        switch group.kind {
+        case .computer: "Computer group"
+        case .mobileDevice: "Mobile device group"
+        case nil: "Device group"
+        }
+    }
+
     private func groupIcon(_ group: JamfGroup) -> String {
         switch group.kind {
         case .computer: "laptopcomputer"
@@ -109,6 +133,7 @@ struct GroupPickerView: View {
 
     private func load() async {
         isLoading = true
+        errorMessage = nil
         do {
             groups = try await model.jamfGroups()
         } catch {
@@ -161,6 +186,8 @@ struct PickerSearchField: View {
                     Label("Clear Search", systemImage: "xmark.circle.fill")
                         .labelStyle(.iconOnly)
                         .foregroundStyle(.secondary)
+                        .frame(minWidth: 20, minHeight: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .help("Clear the search")

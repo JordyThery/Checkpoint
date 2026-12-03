@@ -8,11 +8,19 @@ struct ContentView: View {
     @Environment(UpdateChecker.self) private var updates
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openURL) private var openURL
+    @Environment(\.undoManager) private var undoManager
     @State private var serialsText = ""
     @State private var selection = Set<DeviceReport.ID>()
     @State private var showingImporter = false
     @State private var importMessage: String?
     @State private var filters = DeviceFilters()
+    /// The toolbar search: serial number, device name or asset tag.
+    @State private var searchText = ""
+    /// Edit › Find Device (⌘F) puts the cursor in the search field.
+    @FocusState private var searchFocused: Bool
+    /// The inspector's own state, so hiding it keeps the selection. Shown
+    /// at launch, not kept across launches.
+    @State private var showsInspector = true
     /// Empty until a column header is clicked, which leaves the rows in the
     /// order the serials were entered.
     @State private var sortOrder: [KeyPathComparator<DeviceReport>] = []
@@ -51,8 +59,9 @@ struct ContentView: View {
     /// through: a confirmation nobody can answer usefully is just a delay.
     private static let confirmGroupLookupAbove = 25
 
+    /// What the table shows: the filters and the search together.
     private var visibleReports: [DeviceReport] {
-        model.reports.filter(filters.matches)
+        ResultRows.visible(model.reports, filters: filters, search: searchText)
     }
 
     /// Built from every loaded device, not the filtered subset, so choosing a
@@ -81,10 +90,10 @@ struct ContentView: View {
     }
 
     /// Intersected with what is on screen, so an action can never reach a
-    /// device the filter has hidden. The selection is pruned when the filter
-    /// changes as well; this is the guarantee, that is the housekeeping.
+    /// device a filter or the search has hidden. The selection is pruned when
+    /// either changes as well; this is the guarantee, that is the housekeeping.
     private var selectedReports: [DeviceReport] {
-        visibleReports.filter { selection.contains($0.id) }
+        ResultRows.selected(visibleReports, selection: selection)
     }
 
     var body: some View {
@@ -106,20 +115,16 @@ struct ContentView: View {
                 } else {
                     filterBar
                     if visibleReports.isEmpty {
-                        ContentUnavailableView {
-                            Label("No Matching Devices", systemImage: "line.3.horizontal.decrease.circle")
-                        } description: {
-                            Text("No device in this list matches every chosen filter.")
-                        } actions: {
-                            Button("Clear Filters") { filters = DeviceFilters() }
-                        }
-                        .frame(maxHeight: .infinity)
+                        noMatches
+                            .frame(maxHeight: .infinity)
                     } else {
                         resultsTable
                     }
                 }
             }
             .navigationTitle("Checkpoint")
+            .searchable(text: $searchText, placement: .toolbar, prompt: "Serial, name or asset tag")
+            .searchFocused($searchFocused)
             .toolbar {
                 // Hidden until something is configured: an empty popup button is
                 // unexplained chrome, and the hint below already points at Settings.
@@ -148,6 +153,15 @@ struct ContentView: View {
                         }
                     }
                 }
+                // The inspector shows and hides without touching the selection.
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showsInspector.toggle()
+                    } label: {
+                        Label(showsInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing")
+                    }
+                    .help(showsInspector ? "Hide the inspector (⌥⌘I)" : "Show the inspector (⌥⌘I)")
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if showsStatusBar { statusBar }
@@ -171,14 +185,17 @@ struct ContentView: View {
             Text("Each record opens in its own browser tab.")
         }
         .focusedSceneValue(\.stopWaiting, stopWaiting)
-        // Driven by the visible selection rather than the raw one: a selection
-        // holding only filtered-out devices would otherwise open an inspector
-        // with nothing in it.
-        .inspector(isPresented: Binding(
-            get: { !selectedReports.isEmpty },
-            set: { if !$0 { selection.removeAll() } }
-        )) {
-            if selectedReports.count > 1 {
+        .focusedSceneValue(\.inspectorToggle, InspectorToggle(
+            isShown: showsInspector, hasSelection: !selectedReports.isEmpty, toggle: { showsInspector.toggle() }))
+        .focusedSceneValue(\.findDevice, model.reports.isEmpty ? nil : { searchFocused = true })
+        // Its own state: hiding it keeps the selection. It shows the visible
+        // selection, never a device a filter or the search has hidden.
+        .inspector(isPresented: $showsInspector) {
+            if selectedReports.isEmpty {
+                ContentUnavailableView("Select a Device", systemImage: "laptopcomputer.and.iphone",
+                                       description: Text("Its details and actions appear here."))
+                    .inspectorColumnWidth(min: 320, ideal: 380, max: 500)
+            } else if selectedReports.count > 1 {
                 BulkActionsView(reports: selectedReports)
                     .inspectorColumnWidth(min: 320, ideal: 380, max: 500)
             } else if let report = selectedReports.first {
@@ -308,6 +325,7 @@ struct ContentView: View {
             actions.lookUpGroup = { showingGroupPicker = true }
         }
         if model.isABMConfigured { actions.lookUpOrder = { showingOrderPicker = true } }
+        if !model.failedSerials.isEmpty { actions.lookUpFailedAgain = { Task { await model.lookUpFailedAgain() } } }
         if settings.demo.isOn {
             actions.sampleSerials = { serialsText = LookupModel.demoSerials.joined(separator: "\n") }
         }
@@ -365,6 +383,12 @@ struct ContentView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(status.text)
+                    // rows that couldn't be read: only those, read again
+                    if !model.failedSerials.isEmpty, !model.isBusy {
+                        Button("Look Up Failed Again") { Task { await model.lookUpFailedAgain() } }
+                            .buttonStyle(.link)
+                            .help("Read only the devices that couldn’t be read")
+                    }
                 }
                 Spacer()
                 if !model.reports.isEmpty {
@@ -415,6 +439,8 @@ struct ContentView: View {
             } label: {
                 Label("Hide Message", systemImage: "xmark")
                     .labelStyle(.iconOnly)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .help("Hide this message. It can be brought back in Settings.")
@@ -443,7 +469,32 @@ struct ContentView: View {
         // not stay selected, or a later action would count devices that are
         // no longer on screen.
         .onChange(of: filters) {
-            selection = selection.intersection(Set(visibleReports.map(\.id)))
+            selection = ResultRows.pruned(selection, visible: visibleReports)
+        }
+        // The search hides rows the same way.
+        .onChange(of: searchText) {
+            selection = ResultRows.pruned(selection, visible: visibleReports)
+        }
+    }
+
+    /// The table is empty because of the search, the filters, or both.
+    @ViewBuilder
+    private var noMatches: some View {
+        let searching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ContentUnavailableView {
+            Label(searching ? "No Results" : "No Matching Devices",
+                  systemImage: searching ? "magnifyingglass" : "line.3.horizontal.decrease.circle")
+        } description: {
+            if searching && filters.isActive {
+                Text("No device matches “\(searchText)” and every chosen filter.")
+            } else if searching {
+                Text("No device’s serial number, name or asset tag contains “\(searchText)”.")
+            } else {
+                Text("No device in this list matches every chosen filter.")
+            }
+        } actions: {
+            if searching { Button("Clear Search") { searchText = "" } }
+            if filters.isActive { Button("Clear Filters") { filters = DeviceFilters() } }
         }
     }
 
@@ -603,6 +654,7 @@ struct ContentView: View {
             appleIdentifierColumns
             mdmRecordColumns
             mdmStateColumns
+            setupStateColumns
             // No customization ID, so the link stays where it is: a column
             // of nothing but an arrow makes no sense anywhere else. Named,
             // so the header and VoiceOver say what it is.
@@ -611,6 +663,8 @@ struct ContentView: View {
                     if let url = report.mdm.value?.webURL {
                         Link(destination: url) {
                             Image(systemName: "arrow.up.forward.app")
+                                .frame(minWidth: 20, minHeight: 20)
+                                .contentShape(Rectangle())
                                 .accessibilityLabel("Open in \(model.product(for: report).label)")
                         }
                         .help("Open in \(model.product(for: report).label)")
@@ -742,7 +796,11 @@ struct ContentView: View {
         .customizationID("osVersion")
         if model.mdmCapabilities.contains(.enrollmentProfileName) {
             TableColumn(model.enrollmentProfileColumnLabel, value: \.enrollmentProfileText) { (report: DeviceReport) in
-                FetchText(state: report.mdm) { $0.prestageName ?? "None" }
+                if let error = report.mdm.value?.prestageReadError {
+                    ErrorCellLabel(message: "PreStage scope couldn’t be read: \(error)")
+                } else {
+                    FetchText(state: report.mdm) { $0.prestageName ?? "None" }
+                }
             }
             .customizationID("enrollmentProfile")
         }
@@ -781,6 +839,26 @@ struct ContentView: View {
                 FetchText(state: report.mdm) { $0.assetTag ?? "—" }
             }
             .customizationID("assetTag")
+            .defaultVisibility(.hidden)
+        }
+    }
+
+    /// Jamf Pro 11.32's Setup Assistant and Lockdown Mode states; "—" where
+    /// Jamf answered null (unknown, never No).
+    @TableColumnBuilder<DeviceReport, KeyPathComparator<DeviceReport>>
+    private var setupStateColumns: some TableColumnContent<DeviceReport, KeyPathComparator<DeviceReport>> {
+        if model.mdmCapabilities.contains(.setupState) {
+            TableColumn("Waiting in Setup Assistant", value: \.awaitingConfigurationText) { (report: DeviceReport) in
+                FetchText(state: report.mdm) { $0.awaitingConfiguration.map { $0 ? "Yes" : "No" } ?? "—" }
+            }
+            .customizationID("awaitingConfiguration")
+            .defaultVisibility(.hidden)
+        }
+        if model.mdmCapabilities.contains(.lockdownMode) {
+            TableColumn("Lockdown Mode", value: \.lockdownModeText) { (report: DeviceReport) in
+                FetchText(state: report.mdm) { $0.lockdownModeEnabled.map { $0 ? "On" : "Off" } ?? "—" }
+            }
+            .customizationID("lockdownMode")
             .defaultVisibility(.hidden)
         }
     }
@@ -924,10 +1002,21 @@ struct ContentView: View {
         }
     }
 
+    /// Empties the list and the results; Edit › Undo Clear puts both back
+    /// without another lookup.
     private func clear() {
+        let savedText = serialsText
+        let savedReports = model.reports
         serialsText = ""
         selection.removeAll()
         model.clearReports()
+        guard !savedText.isEmpty || !savedReports.isEmpty else { return }
+        undoManager?.registerUndo(withTarget: model) { [self] model in
+            if model.restoreReports(savedReports) || savedReports.isEmpty {
+                serialsText = savedText
+            }
+        }
+        undoManager?.setActionName("Clear")
     }
 
     /// Above this many records, opening them asks first: each is a browser tab.
@@ -1066,7 +1155,7 @@ private extension DeviceReport {
     }
 
     var enrollmentProfileText: String {
-        mdm.sortText { $0.prestageName ?? "None" }
+        mdm.sortText { $0.prestageReadError == nil ? $0.prestageName ?? "None" : "Couldn’t load" }
     }
 
     var locationText: String {
@@ -1126,6 +1215,14 @@ private extension DeviceReport {
         mdm.sortText { $0.isSupervised.map { $0 ? "Yes" : "No" } ?? "—" }
     }
 
+    var awaitingConfigurationText: String {
+        mdm.sortText { $0.awaitingConfiguration.map { $0 ? "Yes" : "No" } ?? "—" }
+    }
+
+    var lockdownModeText: String {
+        mdm.sortText { $0.lockdownModeEnabled.map { $0 ? "On" : "Off" } ?? "—" }
+    }
+
     var complianceText: String {
         mdm.sortText { $0.complianceSummary ?? "—" }
     }
@@ -1160,7 +1257,7 @@ private struct ErrorCellLabel: View {
                 .help(message)
         } else {
             Label {
-                Text("Error")
+                Text("Couldn’t load")
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
@@ -1177,9 +1274,9 @@ struct FetchText<Value: Sendable>: View {
     var body: some View {
         switch state {
         case .pending:
-            Text("…").foregroundStyle(.tertiary)
+            Text("…").foregroundStyle(.secondary).accessibilityLabel("Loading")
         case .notConfigured, .notFound:
-            Text("—").foregroundStyle(.tertiary)
+            Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
         case .failed(let message):
             ErrorCellLabel(message: message)
         case .found(let value):
@@ -1197,9 +1294,9 @@ struct MigrationCell: View {
     var body: some View {
         switch state {
         case .pending:
-            Text("…").foregroundStyle(.tertiary)
+            Text("…").foregroundStyle(.secondary).accessibilityLabel("Loading")
         case .notConfigured, .notFound:
-            Text("—").foregroundStyle(.tertiary)
+            Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
         case .failed(let message):
             ErrorCellLabel(message: message)
         case .found(let info):
@@ -1216,7 +1313,7 @@ struct MigrationCell: View {
                           ? "The device migrated to its assigned service."
                           : "No migration is scheduled. Apple reports a canceled migration and an unsuccessful one the same way, so this covers both. The organization assignment is unaffected.")
             } else {
-                Text("—").foregroundStyle(.tertiary)
+                Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
             }
         }
     }

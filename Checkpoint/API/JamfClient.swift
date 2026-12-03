@@ -40,6 +40,9 @@ struct JamfComputerRecord: Sendable {
     /// Whether Jamf Pro still manages the device, and whether it's supervised.
     var isManaged: Bool? = nil
     var isSupervised: Bool? = nil
+    /// Jamf Pro 11.32's general and security fields; nil is unknown.
+    var awaitingConfiguration: Bool? = nil
+    var lockdownModeEnabled: Bool? = nil
 }
 
 struct JamfMobileDeviceRecord: Sendable {
@@ -71,6 +74,10 @@ struct JamfMobileDeviceRecord: Sendable {
     let enrollmentMethod: String?
     var isManaged: Bool? = nil
     var isSupervised: Bool? = nil
+    /// Jamf Pro 11.32's general and security fields; nil is unknown.
+    var awaitingConfiguration: Bool? = nil
+    var lockdownModeEnabled: Bool? = nil
+    var returnToServiceEnabled: Bool? = nil
 }
 
 /// The outcome of a batched read: the records found, keyed by uppercased
@@ -577,10 +584,13 @@ actor JamfClient {
 
     // MARK: Device records
 
-    /// The sections a lookup asks for. DISK_ENCRYPTION reports FileVault
-    /// state without the recovery key, so the read stays within Read
-    /// Computers; USER_AND_LOCATION is hidden whole in the activity log.
-    static let computerSections: [JamfPro.InventorySection] = [.general, .hardware, .diskEncryption, .operatingSystem, .userAndLocation]
+    /// The sections a lookup asks for, all in the same request. DISK_ENCRYPTION
+    /// reports FileVault state without the recovery key, so the read stays
+    /// within Read Computers; OPERATING_SYSTEM carries the version and
+    /// FileVault 2 Status; SECURITY carries Lockdown Mode (Jamf Pro 11.32);
+    /// USER_AND_LOCATION is hidden whole in the activity log.
+    static let computerSections: [JamfPro.InventorySection] = [.general, .hardware, .diskEncryption, .operatingSystem,
+                                                               .security, .userAndLocation]
     static let mobileDeviceSections: [JamfPro.InventorySection] = [.general, .hardware, .security, .userAndLocation]
 
     /// The computer records for these serials: JTKit's batches of fifty, one
@@ -641,14 +651,7 @@ actor JamfClient {
             mdmProfileExpiration: iso(general?.mdmProfileExpiration),
             siteID: general?.site?.id,
             siteName: general?.site?.name,
-            encryption: computer.diskEncryption.map {
-                DiskEncryptionState(
-                    fileVaultEnabled: $0.fileVault2Enabled,
-                    bootPartitionState: $0.bootPartitionFileVault2State,
-                    bootPartitionPercent: $0.bootPartitionFileVault2Percent,
-                    recoveryKeyValidity: $0.individualRecoveryKeyValidityStatus
-                )
-            },
+            encryption: encryption(computer),
             osVersion: computer.operatingSystem?.version,
             osBuild: computer.operatingSystem?.build,
             departmentID: computer.userAndLocation?.departmentID,
@@ -658,7 +661,25 @@ actor JamfClient {
             enrolledViaADE: general?.enrolledViaAutomatedDeviceEnrollment,
             enrollmentMethod: general?.enrollmentMethod?.objectType,
             isManaged: general?.managed,
-            isSupervised: general?.supervised
+            isSupervised: general?.supervised,
+            awaitingConfiguration: general?.awaitingConfiguration,
+            lockdownModeEnabled: computer.security?.lockdownModeEnabled
+        )
+    }
+
+    /// FileVault from the DISK_ENCRYPTION section, with the OPERATING_SYSTEM
+    /// section's FileVault 2 Status for when the partition state is missing
+    /// or unknown. Nil when neither section says anything.
+    static func encryption(_ computer: JamfPro.Computer) -> DiskEncryptionState? {
+        let status = computer.operatingSystem?.fileVault2Status
+        guard computer.diskEncryption != nil || status != nil else { return nil }
+        let disk = computer.diskEncryption
+        return DiskEncryptionState(
+            fileVaultEnabled: disk?.fileVault2Enabled,
+            bootPartitionState: disk?.bootPartitionFileVault2State,
+            bootPartitionPercent: disk?.bootPartitionFileVault2Percent,
+            recoveryKeyValidity: disk?.individualRecoveryKeyValidityStatus,
+            fileVault2Status: status
         )
     }
 
@@ -694,7 +715,10 @@ actor JamfClient {
                 "PreStage enrollment: \(general?.enrollmentPreStageName ?? "") (\(general?.enrollmentPreStageID ?? ""))"
             },
             isManaged: general?.managed,
-            isSupervised: general?.supervised
+            isSupervised: general?.supervised,
+            awaitingConfiguration: general?.awaitingConfiguration,
+            lockdownModeEnabled: device.security?.lockdownModeEnabled,
+            returnToServiceEnabled: general?.returnToServiceEnabled
         )
     }
 
@@ -702,10 +726,12 @@ actor JamfClient {
 
     /// Sends an MDM command; JTKit routes it, per device. The approval (with
     /// the PIN of Lock and Wipe Computer) comes from the confirmation.
+    /// `notifyingUser`: Restart Computer asks the Mac's user instead of
+    /// restarting at once; every other command ignores it.
     func send(_ command: MDMCommand, to targets: [MDMCommand.Target],
-              approval: MDMCommand.Confirmation.Approval?) async throws -> MDMCommand.Result {
+              approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) async throws -> MDMCommand.Result {
         try commandGuard.check(command, "\(command.title) (Jamf Pro client), \(LookupModel.deviceCount(targets.count))")
-        return try await jamf().send(command, to: targets, approval: approval)
+        return try await jamf().send(command, to: targets, approval: approval, notifyingUser: notifyingUser)
     }
 
     func deleteComputer(id: String) async throws {
