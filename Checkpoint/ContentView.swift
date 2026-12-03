@@ -309,6 +309,7 @@ struct ContentView: View {
             actions.lookUpGroup = { showingGroupPicker = true }
         }
         if model.isABMConfigured { actions.lookUpOrder = { showingOrderPicker = true } }
+        if !model.failedSerials.isEmpty { actions.lookUpFailedAgain = { Task { await model.lookUpFailedAgain() } } }
         if settings.demo.isOn {
             actions.sampleSerials = { serialsText = LookupModel.demoSerials.joined(separator: "\n") }
         }

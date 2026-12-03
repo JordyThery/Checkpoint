@@ -57,6 +57,9 @@ struct CommandConfirmationSheet: View {
                 if offersNotifyUser {
                     Section {
                         Toggle("Ask the user to restart", isOn: $notifyUser)
+                            // one setting in a grouped form: a mini switch keeps the row's height
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
                     } footer: {
                         Text("Needs macOS 11.4 or later. A Mac on an earlier version may restart immediately.")
                     }

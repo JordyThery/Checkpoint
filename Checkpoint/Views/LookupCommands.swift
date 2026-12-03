@@ -7,6 +7,8 @@ struct LookupActions {
     var lookUp: (() -> Void)?
     var lookUpGroup: (() -> Void)?
     var lookUpOrder: (() -> Void)?
+    /// Reads again only the rows that couldn't be read.
+    var lookUpFailedAgain: (() -> Void)?
     /// Demo mode only.
     var sampleSerials: (() -> Void)?
     var clear: (() -> Void)?
@@ -41,6 +43,8 @@ struct LookupCommands: Commands {
             Button("Look Up Order…") { actions?.lookUpOrder?() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(actions?.lookUpOrder == nil)
+            Button("Look Up Failed Again") { actions?.lookUpFailedAgain?() }
+                .disabled(actions?.lookUpFailedAgain == nil)
             // Demo Mode only; dimmed otherwise, so the menu keeps its items.
             Button("Fill In Sample Serials") { actions?.sampleSerials?() }
                 .disabled(actions?.sampleSerials == nil)
