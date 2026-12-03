@@ -87,6 +87,14 @@ Jamf School has no request quota and no pagination, and serves the whole instanc
 
 **Intune is read the same way**, for a different reason: Microsoft Graph documents which properties `$filter` accepts and the serial number isn’t among them, so there is no per-serial query to make. The tenant is read once per lookup, a thousand devices per page, and matched locally. Graph throttles per application, and a throttled request is retried after the delay Microsoft asks for, up to three times.
 
+## Searching the results
+
+The search field in the toolbar finds devices whose serial number, name or asset tag contains what you type, ignoring case; **Edit › Find Device** (⌘F) puts the cursor there. It works together with the filters: the list shows the devices that match both, and the count in the status bar says how many. A device the search hides leaves the selection, as with a filter, so an action, a bulk action or Remove Stale Records only ever reaches devices you can see.
+
+## The inspector
+
+Selecting a device shows its details and actions in the inspector on the right; several devices show the bulk actions. The inspector has its own button in the toolbar and **View › Show Inspector** (⌥⌘I): hiding it gives the table the whole window and keeps the selection, and showing it again brings back the same devices. With nothing selected it says to select a device. The outcome of the last action shows at the top of the inspector that started it, as long as the same devices are selected, and in the status bar.
+
 ## Filtering the results
 
 **Filter** narrows the list to devices matching every chosen criterion: Apple organization status, which Apple organization a device is in when several were searched, MDM server, device model, order number, purchase source, PreStage or ADE profile, site or location, department and building, asset tag, installed OS version, compliance state, how long ago the device was added to its Apple organization, last enrolled, reported inventory or made contact, and conditions worth singling out — an expired MDM profile, a migration in progress, FileVault off, no passcode, no longer managed or supervised, waiting in Setup Assistant, Lockdown Mode on, a device present in one system and not the other, a record that didn’t enroll through ADE, a record whose device is unassigned in Apple, a device that couldn’t be read, and, across several connections, records on several of them, a record missing from its assigned connection, or a stale record elsewhere. Combined with Select All, this is how a bulk action is aimed: filter to the devices with an expired profile, select them, renew.
