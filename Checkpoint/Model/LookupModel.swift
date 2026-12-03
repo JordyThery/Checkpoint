@@ -52,6 +52,11 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
     /// management service, or released from the organization, yet records
     /// exist.
     case unassignedWithRecords
+    /// Apple and the records agree, but Jamf Pro reports the device waiting
+    /// in Setup Assistant for its configuration (`awaitingConfiguration`).
+    /// The record is the device's working one, so it is never a stale
+    /// cleanup candidate.
+    case waitingInSetup
     /// The signals disagree, or cannot settle it, and the reason says why.
     case unverified(String)
 
@@ -66,6 +71,8 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
             "Stale record on \(stale.formatted(.list(type: .and)))"
         case .unassignedWithRecords:
             "Unassigned in Apple, yet has an MDM record"
+        case .waitingInSetup:
+            "Stuck in Setup Assistant: awaiting configuration"
         case .unverified(let reason):
             reason
         }
@@ -75,7 +82,7 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
     /// badge for what could not be settled.
     var isFinding: Bool {
         switch self {
-        case .assignedElsewhere, .staleElsewhere, .unassignedWithRecords: true
+        case .assignedElsewhere, .staleElsewhere, .unassignedWithRecords, .waitingInSetup: true
         case .consistent, .unverified: false
         }
     }
@@ -3617,7 +3624,7 @@ final class LookupModel {
             ?? mostRecentFirst[0]
         let others = mostRecentFirst.filter { $0.key != primary.key }
 
-        let verdict = classify(
+        var verdict = classify(
             abm: abm,
             primary: primary,
             others: others,
@@ -3625,6 +3632,11 @@ final class LookupModel {
             expectedID: expectedID,
             name: name
         )
+        // Apple and the MDM agree, yet the device hasn't left Setup
+        // Assistant. Unknown (nil) is no finding.
+        if verdict == .consistent && primary.awaitingConfiguration == true {
+            verdict = .waitingInSetup
+        }
         return (primary, others, verdict)
     }
 
@@ -3761,7 +3773,9 @@ final class LookupModel {
                 prestageName: prestageID.map { target.computerPrestageNames[$0] ?? "PreStage \($0)" },
                 webURL: webURL,
                 isManaged: record.isManaged,
-                isSupervised: record.isSupervised
+                isSupervised: record.isSupervised,
+                awaitingConfiguration: record.awaitingConfiguration,
+                lockdownModeEnabled: record.lockdownModeEnabled
             ))
         }
         if let failure = target.proMobileDevices.failures[upper] { return .failed(failure) }
@@ -3795,7 +3809,10 @@ final class LookupModel {
                 prestageName: prestageID.map { target.mobilePrestageNames[$0] ?? "PreStage \($0)" },
                 webURL: webURL,
                 isManaged: record.isManaged,
-                isSupervised: record.isSupervised
+                isSupervised: record.isSupervised,
+                awaitingConfiguration: record.awaitingConfiguration,
+                lockdownModeEnabled: record.lockdownModeEnabled,
+                returnToServiceEnabled: record.returnToServiceEnabled
             ))
         }
         return .notFound

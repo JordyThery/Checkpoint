@@ -46,7 +46,10 @@ nonisolated enum MDMProduct: String, Codable, CaseIterable, Identifiable, Sendab
         case .jamfPro: [.sites, .userAndLocation, .prestageScope, .enrollmentDate, .inventoryDates,
                         .mdmProfileExpiry, .fileVault, .passcodeState, .softwareUpdate,
                         .declarations, .recoverySecrets, .deviceLink, .deviceGroups,
-                        .enrollmentProfileName, .complianceOnDemand, .assetTag, .managementState]
+                        .enrollmentProfileName, .complianceOnDemand, .assetTag, .managementState,
+                        .setupState, .lockdownMode, .returnToService]
+        // Jamf School and Intune report no Setup Assistant state, Lockdown
+        // Mode or Return to Service, so those rows and columns are hidden.
         case .jamfSchool: [.locations, .passcodeOnDemand, .deviceLink, .deviceGroups,
                            .enrollmentProfileName, .managementState, .assetTag]
         // Intune reports one sync time rather than Jamf's four dates, so it
@@ -204,6 +207,15 @@ nonisolated struct MDMCapabilities: OptionSet, Sendable {
     /// The asset tag, arriving with the lookup. Intune's API has no field
     /// for it.
     static let assetTag = MDMCapabilities(rawValue: 1 << 21)
+    /// Whether the device waits in Setup Assistant for its configuration.
+    /// Jamf Pro only (11.32 and later), with the lookup.
+    static let setupState = MDMCapabilities(rawValue: 1 << 22)
+    /// Whether Lockdown Mode is on. Jamf Pro only (11.32 and later), with
+    /// the lookup, for Macs and mobile devices.
+    static let lockdownMode = MDMCapabilities(rawValue: 1 << 23)
+    /// Whether Return to Service is on. Jamf Pro only (11.32 and later), with
+    /// the lookup, for iPhone and iPad.
+    static let returnToService = MDMCapabilities(rawValue: 1 << 24)
 }
 
 /// How a connection authenticates. The three cases are Jamf's; another

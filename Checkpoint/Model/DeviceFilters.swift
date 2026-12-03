@@ -234,6 +234,10 @@ nonisolated struct DeviceFilters: Equatable {
         case noPasscode
         case notManaged
         case notSupervised
+        /// Jamf Pro 11.32: waiting in Setup Assistant for its configuration.
+        case awaitingConfiguration
+        /// Jamf Pro 11.32: Lockdown Mode on.
+        case lockdownMode
         case notADEEnrolled
         case unassignedWithRecord
         case multipleMDMRecords
@@ -254,6 +258,8 @@ nonisolated struct DeviceFilters: Equatable {
             case .noPasscode: "No passcode set"
             case .notManaged: "No longer managed"
             case .notSupervised: "Not supervised"
+            case .awaitingConfiguration: "Stuck in Setup Assistant"
+            case .lockdownMode: "Lockdown Mode on"
             case .notADEEnrolled: "Not enrolled through ADE"
             case .unassignedWithRecord: "Has a record, unassigned in Apple"
             case .multipleMDMRecords: "Records on several connections"
@@ -294,6 +300,11 @@ nonisolated struct DeviceFilters: Equatable {
                 return report.mdm.value?.isManaged == false
             case .notSupervised:
                 return report.mdm.value?.isSupervised == false
+            case .awaitingConfiguration:
+                // True only: Jamf's null is unknown, never "not waiting".
+                return report.mdm.value?.awaitingConfiguration == true
+            case .lockdownMode:
+                return report.mdm.value?.lockdownModeEnabled == true
             case .notADEEnrolled:
                 // Any record that reached its MDM outside Automated Device
                 // Enrollment. False only: a record reporting no method says
@@ -589,6 +600,8 @@ nonisolated struct FilterOptions {
                 case .noPasscode: hasMobileDevices && capabilities.contains(.passcodeState)
                 case .mdmProfileExpired: capabilities.contains(.mdmProfileExpiry)
                 case .notManaged, .notSupervised: capabilities.contains(.managementState)
+                case .awaitingConfiguration: capabilities.contains(.setupState)
+                case .lockdownMode: capabilities.contains(.lockdownMode)
                 // Verdict-backed, so they exist only when connections were
                 // compared; offering them after a single-connection lookup
                 // would hide every device.

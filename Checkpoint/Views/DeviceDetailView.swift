@@ -982,6 +982,23 @@ struct DeviceDetailView: View {
         if let supervised = info.isSupervised {
             LabeledContent("Supervised", value: supervised ? "Yes" : "No")
         }
+        // Jamf Pro 11.32. Null from Jamf reads "Unknown", never No.
+        if capabilities.contains(.setupState) {
+            LabeledContent("Awaiting Configuration") {
+                switch info.awaitingConfiguration {
+                case true?: StatusBadge("Yes, in Setup Assistant", style: .attention)
+                case false?: Text("No").foregroundStyle(.secondary)
+                case nil: Text("Unknown").foregroundStyle(.secondary)
+                }
+            }
+            .help("Whether the device waits in Setup Assistant for Jamf Pro to finish its configuration.")
+        }
+        if capabilities.contains(.lockdownMode) {
+            LabeledContent("Lockdown Mode", value: info.lockdownModeEnabled.map { $0 ? "On" : "Off" } ?? "Unknown")
+        }
+        if capabilities.contains(.returnToService), info.kind == .mobileDevice {
+            LabeledContent("Return to Service", value: info.returnToServiceEnabled.map { $0 ? "On" : "Off" } ?? "Unknown")
+        }
         if let encryption = info.encryption {
             encryptionRow(encryption, kind: info.kind)
         }

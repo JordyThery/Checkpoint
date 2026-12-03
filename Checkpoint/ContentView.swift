@@ -603,6 +603,7 @@ struct ContentView: View {
             appleIdentifierColumns
             mdmRecordColumns
             mdmStateColumns
+            setupStateColumns
             // No customization ID, so the link stays where it is: a column
             // of nothing but an arrow makes no sense anywhere else. Named,
             // so the header and VoiceOver say what it is.
@@ -781,6 +782,26 @@ struct ContentView: View {
                 FetchText(state: report.mdm) { $0.assetTag ?? "—" }
             }
             .customizationID("assetTag")
+            .defaultVisibility(.hidden)
+        }
+    }
+
+    /// Jamf Pro 11.32's Setup Assistant and Lockdown Mode states; "—" where
+    /// Jamf answered null (unknown, never No).
+    @TableColumnBuilder<DeviceReport, KeyPathComparator<DeviceReport>>
+    private var setupStateColumns: some TableColumnContent<DeviceReport, KeyPathComparator<DeviceReport>> {
+        if model.mdmCapabilities.contains(.setupState) {
+            TableColumn("Awaiting Configuration", value: \.awaitingConfigurationText) { (report: DeviceReport) in
+                FetchText(state: report.mdm) { $0.awaitingConfiguration.map { $0 ? "Yes" : "No" } ?? "—" }
+            }
+            .customizationID("awaitingConfiguration")
+            .defaultVisibility(.hidden)
+        }
+        if model.mdmCapabilities.contains(.lockdownMode) {
+            TableColumn("Lockdown Mode", value: \.lockdownModeText) { (report: DeviceReport) in
+                FetchText(state: report.mdm) { $0.lockdownModeEnabled.map { $0 ? "On" : "Off" } ?? "—" }
+            }
+            .customizationID("lockdownMode")
             .defaultVisibility(.hidden)
         }
     }
@@ -1124,6 +1145,14 @@ private extension DeviceReport {
 
     var supervisedText: String {
         mdm.sortText { $0.isSupervised.map { $0 ? "Yes" : "No" } ?? "—" }
+    }
+
+    var awaitingConfigurationText: String {
+        mdm.sortText { $0.awaitingConfiguration.map { $0 ? "Yes" : "No" } ?? "—" }
+    }
+
+    var lockdownModeText: String {
+        mdm.sortText { $0.lockdownModeEnabled.map { $0 ? "On" : "Off" } ?? "—" }
     }
 
     var complianceText: String {
