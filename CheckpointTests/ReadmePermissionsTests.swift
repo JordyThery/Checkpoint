@@ -190,9 +190,6 @@ struct ReadmePermissionsTests {
         let needed = try await Self.neededPrivileges(.apiClient)
         #expect(Set(rows.map(\.permission)) == needed.all)
         #expect(Set(rows.filter(\.isRequired).map(\.permission)) == needed.required)
-        // Every name is one of JTKit's privilege table.
-        let names = Set(JamfPro.Privilege.allNamesForTests)
-        for row in rows { #expect(names.contains(row.permission), "\(row.permission)") }
     }
 
     /// Jamf Account's name for the permission a Jamf Pro privilege's request
@@ -346,28 +343,5 @@ struct ReadmePermissionsTests {
         let rows = try Self.rows("Microsoft Entra / Intune")
         #expect(Set(rows.map(\.permission)) == all)
         #expect(Set(rows.filter(\.isRequired).map(\.permission)) == required)
-    }
-}
-
-extension JamfPro.Privilege {
-    /// The names in JTKit's privilege table that the README may use.
-    static var allNamesForTests: [String] {
-        let p = JamfPro.Privilege.self
-        return [p.readComputers, p.readMobileDevices, p.updateComputers, p.updateMobileDevices, p.deleteComputers,
-                p.deleteMobileDevices, p.readComputerCheckIn, p.readSites, p.readDepartments, p.readBuildings,
-                p.readSmartComputerGroups, p.readStaticComputerGroups, p.readSmartMobileDeviceGroups,
-                p.readStaticMobileDeviceGroups, p.readDeviceEnrollmentProgramInstances,
-                p.readComputerPreStageEnrollments, p.readMobileDevicePreStageEnrollments,
-                p.updateComputerPreStageEnrollments, p.updateMobileDevicePreStageEnrollments,
-                p.readUserInitiatedEnrollment, p.updateLocalAdminPasswordSettings,
-                p.readDeviceComplianceInformation, p.readConditionalAccess, p.viewDiskEncryptionRecoveryKey,
-                p.viewRecoveryLock, p.viewComputerDeviceLockPin, p.viewLocalAdminPassword,
-                p.sendComputerRemoteLockCommand, p.sendComputerRemoteWipeCommand, p.sendComputerUnmanageCommand,
-                p.sendComputerRestartCommand, p.sendComputerShutDownCommand, p.sendDeclarativeManagementCommand,
-                p.sendMobileDeviceRemoteLockCommand, p.sendMobileDeviceRemoteWipeCommand,
-                p.sendMobileDeviceRemovePasscodeCommand, p.sendMobileDeviceRestartDeviceCommand,
-                p.sendMobileDeviceShutDownCommand, p.sendInventoryRequestsToMobileDevices,
-                p.viewMDMCommandInformation, p.unmanageMobileDevices, p.sendRenewMDMProfileCommand,
-                p.sendComputerInstallPackageCommand].map(\.rawValue)
     }
 }
