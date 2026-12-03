@@ -43,24 +43,27 @@ Permissions are granted per capability on the integration, rather than per privi
 | Software update state | `devices:read` |
 | Looking up a group | `device-groups:read` |
 | Sites | `sites:read` |
+| Asset tag and site changes | `devices:update` |
 | Department, building and room | `departments:read`, `buildings:read` |
 | PreStage display and changes | `prestage-enrollments:read`, `prestage-enrollments:update` |
 | PreStage filtering per ADE token | `device-enrollment-program-instances:read` |
 | MDM commands, including Restart and Shut Down Computer, except the rows below | `device-actions:execute` |
-| Lock, Wipe and Remove MDM Profile | `destructive-device-actions:execute` |
+| Lock, Wipe, Remove MDM Profile and Update Inventory | `destructive-device-actions:execute` |
+| Deleting a device record | `destructive-device-actions:execute` |
 | Redeploy Jamf Framework | `device-actions:execute`, `computer-check-in:read` |
 | Restart and Shut Down (iPhone, iPad) | `devices:read` to resolve the device, plus the device actions above |
 | FileVault recovery key | `disk-encryption-recovery-key:read` |
 | Recovery Lock password | `recovery-lock:read` |
 | Device lock PIN | `computer-device-lock-pin:read` |
 | Managed local administrator accounts and passwords | `local-admin-passwords:read` |
+| The rotation time quoted before a local administrator password is shown | `local-admin-passwords:update` |
 | Blueprint names on declarations | `blueprints:read` |
 | Declaration status, read from the platform rather than parsed | `declarations:read`, plus `devices:read` to resolve the device |
 | Device compliance | `device-compliance-information:read`, and `conditional-access:read` to check whether the integration is on |
 
 Device compliance takes two scopes because Checkpoint asks two questions: whether the Device Compliance integration is switched on at all, and what it says about a given device. Without `conditional-access:read` the first answer is simply unknown, and the per-device read decides on its own.
 
-The four secrets take four separate scopes, so granting one doesn’t grant the others. Deleting a device record and changing a site declare no scope in the specification; the corresponding [Jamf Pro privileges](permissions.md) are the guide there.
+The four secrets take four separate scopes, so granting one doesn’t grant the others. Update Inventory is sent through the Classic API’s mobile device command, which the gateway counts as a destructive device action, as it does deleting a device record.
 
 ## What the gateway can’t carry
 
