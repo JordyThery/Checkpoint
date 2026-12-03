@@ -648,3 +648,38 @@ extension ManagedDeviceInfo {
         locationID ?? normalizedSiteID
     }
 }
+
+/// The toolbar's search: part of a serial number, device name or asset tag,
+/// ignoring case and diacritics. Applied with the filters, so what an action
+/// can reach is always what the table shows.
+nonisolated enum DeviceSearch {
+    static func matches(_ report: DeviceReport, query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        // the working record first; another connection's record too, where its
+        // name or tag is the one someone remembers
+        let fields = [report.serial, report.mdm.value?.name, report.mdm.value?.assetTag]
+            + report.otherRecords.flatMap { [$0.name, $0.assetTag] }
+        return fields.compactMap { $0 }.contains { $0.localizedStandardContains(query) }
+    }
+}
+
+/// Which rows the table shows, and which of them a selection reaches: one
+/// place for the rule that nothing hidden, by a filter or the search, is
+/// ever acted on.
+nonisolated enum ResultRows {
+    static func visible(_ reports: [DeviceReport], filters: DeviceFilters, search: String) -> [DeviceReport] {
+        reports.filter { filters.matches($0) && DeviceSearch.matches($0, query: search) }
+    }
+
+    /// The selected rows that are visible, in the list's order: what the
+    /// inspector, the Device menu and every action get.
+    static func selected(_ visible: [DeviceReport], selection: Set<DeviceReport.ID>) -> [DeviceReport] {
+        visible.filter { selection.contains($0.id) }
+    }
+
+    /// The selection without the rows a filter or the search has hidden.
+    static func pruned(_ selection: Set<DeviceReport.ID>, visible: [DeviceReport]) -> Set<DeviceReport.ID> {
+        selection.intersection(Set(visible.map(\.id)))
+    }
+}

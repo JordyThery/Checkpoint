@@ -14,6 +14,13 @@ struct ContentView: View {
     @State private var showingImporter = false
     @State private var importMessage: String?
     @State private var filters = DeviceFilters()
+    /// The toolbar search: serial number, device name or asset tag.
+    @State private var searchText = ""
+    /// Edit › Find Device (⌘F) puts the cursor in the search field.
+    @FocusState private var searchFocused: Bool
+    /// The inspector's own state, so hiding it keeps the selection. Shown
+    /// at launch, not kept across launches.
+    @State private var showsInspector = true
     /// Empty until a column header is clicked, which leaves the rows in the
     /// order the serials were entered.
     @State private var sortOrder: [KeyPathComparator<DeviceReport>] = []
@@ -52,8 +59,9 @@ struct ContentView: View {
     /// through: a confirmation nobody can answer usefully is just a delay.
     private static let confirmGroupLookupAbove = 25
 
+    /// What the table shows: the filters and the search together.
     private var visibleReports: [DeviceReport] {
-        model.reports.filter(filters.matches)
+        ResultRows.visible(model.reports, filters: filters, search: searchText)
     }
 
     /// Built from every loaded device, not the filtered subset, so choosing a
@@ -82,10 +90,10 @@ struct ContentView: View {
     }
 
     /// Intersected with what is on screen, so an action can never reach a
-    /// device the filter has hidden. The selection is pruned when the filter
-    /// changes as well; this is the guarantee, that is the housekeeping.
+    /// device a filter or the search has hidden. The selection is pruned when
+    /// either changes as well; this is the guarantee, that is the housekeeping.
     private var selectedReports: [DeviceReport] {
-        visibleReports.filter { selection.contains($0.id) }
+        ResultRows.selected(visibleReports, selection: selection)
     }
 
     var body: some View {
@@ -107,20 +115,16 @@ struct ContentView: View {
                 } else {
                     filterBar
                     if visibleReports.isEmpty {
-                        ContentUnavailableView {
-                            Label("No Matching Devices", systemImage: "line.3.horizontal.decrease.circle")
-                        } description: {
-                            Text("No device in this list matches every chosen filter.")
-                        } actions: {
-                            Button("Clear Filters") { filters = DeviceFilters() }
-                        }
-                        .frame(maxHeight: .infinity)
+                        noMatches
+                            .frame(maxHeight: .infinity)
                     } else {
                         resultsTable
                     }
                 }
             }
             .navigationTitle("Checkpoint")
+            .searchable(text: $searchText, placement: .toolbar, prompt: "Serial, name or asset tag")
+            .searchFocused($searchFocused)
             .toolbar {
                 // Hidden until something is configured: an empty popup button is
                 // unexplained chrome, and the hint below already points at Settings.
@@ -149,6 +153,15 @@ struct ContentView: View {
                         }
                     }
                 }
+                // The inspector shows and hides without touching the selection.
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showsInspector.toggle()
+                    } label: {
+                        Label(showsInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing")
+                    }
+                    .help(showsInspector ? "Hide the inspector (⌥⌘I)" : "Show the inspector (⌥⌘I)")
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if showsStatusBar { statusBar }
@@ -172,14 +185,17 @@ struct ContentView: View {
             Text("Each record opens in its own browser tab.")
         }
         .focusedSceneValue(\.stopWaiting, stopWaiting)
-        // Driven by the visible selection rather than the raw one: a selection
-        // holding only filtered-out devices would otherwise open an inspector
-        // with nothing in it.
-        .inspector(isPresented: Binding(
-            get: { !selectedReports.isEmpty },
-            set: { if !$0 { selection.removeAll() } }
-        )) {
-            if selectedReports.count > 1 {
+        .focusedSceneValue(\.inspectorToggle, InspectorToggle(
+            isShown: showsInspector, hasSelection: !selectedReports.isEmpty, toggle: { showsInspector.toggle() }))
+        .focusedSceneValue(\.findDevice, model.reports.isEmpty ? nil : { searchFocused = true })
+        // Its own state: hiding it keeps the selection. It shows the visible
+        // selection, never a device a filter or the search has hidden.
+        .inspector(isPresented: $showsInspector) {
+            if selectedReports.isEmpty {
+                ContentUnavailableView("Select a Device", systemImage: "laptopcomputer.and.iphone",
+                                       description: Text("Its details and actions appear here."))
+                    .inspectorColumnWidth(min: 320, ideal: 380, max: 500)
+            } else if selectedReports.count > 1 {
                 BulkActionsView(reports: selectedReports)
                     .inspectorColumnWidth(min: 320, ideal: 380, max: 500)
             } else if let report = selectedReports.first {
@@ -453,7 +469,32 @@ struct ContentView: View {
         // not stay selected, or a later action would count devices that are
         // no longer on screen.
         .onChange(of: filters) {
-            selection = selection.intersection(Set(visibleReports.map(\.id)))
+            selection = ResultRows.pruned(selection, visible: visibleReports)
+        }
+        // The search hides rows the same way.
+        .onChange(of: searchText) {
+            selection = ResultRows.pruned(selection, visible: visibleReports)
+        }
+    }
+
+    /// The table is empty because of the search, the filters, or both.
+    @ViewBuilder
+    private var noMatches: some View {
+        let searching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ContentUnavailableView {
+            Label(searching ? "No Results" : "No Matching Devices",
+                  systemImage: searching ? "magnifyingglass" : "line.3.horizontal.decrease.circle")
+        } description: {
+            if searching && filters.isActive {
+                Text("No device matches “\(searchText)” and every chosen filter.")
+            } else if searching {
+                Text("No device’s serial number, name or asset tag contains “\(searchText)”.")
+            } else {
+                Text("No device in this list matches every chosen filter.")
+            }
+        } actions: {
+            if searching { Button("Clear Search") { searchText = "" } }
+            if filters.isActive { Button("Clear Filters") { filters = DeviceFilters() } }
         }
     }
 

@@ -14,7 +14,18 @@ struct LookupActions {
     var clear: (() -> Void)?
 }
 
+/// The main window's inspector, for View › Show/Hide Inspector.
+struct InspectorToggle {
+    var isShown: Bool
+    /// Whether a visible device is selected (the Device menu's hint).
+    var hasSelection: Bool
+    var toggle: () -> Void
+}
+
 extension FocusedValues {
+    @Entry var inspectorToggle: InspectorToggle?
+    /// Focuses the toolbar search; nil while the list is empty.
+    @Entry var findDevice: (() -> Void)?
     @Entry var lookupActions: LookupActions?
     /// Ends the retry waits; nil while nothing waits.
     @Entry var stopWaiting: (() -> Void)?
@@ -104,6 +115,7 @@ extension FocusedValues {
 struct DeviceCommands: Commands {
     @FocusedValue(\.deviceActions) private var actions
     @FocusedValue(\.openRecords) private var open
+    @FocusedValue(\.inspectorToggle) private var inspector
 
     var body: some Commands {
         CommandMenu("Device") {
@@ -118,6 +130,9 @@ struct DeviceCommands: Commands {
                 if !actions.commands.isEmpty {
                     Section("MDM Commands") { items(actions.commands) }
                 }
+            } else if let inspector, inspector.hasSelection, !inspector.isShown {
+                // the actions come from the inspector, which is hidden
+                Button("Show Inspector to See the Actions") { inspector.toggle() }
             } else {
                 Button("Select a Device to See Its Actions") {}
                     .disabled(true)
@@ -130,6 +145,27 @@ struct DeviceCommands: Commands {
         ForEach(list) { item in
             Button(item.title, role: item.isDestructive ? .destructive : nil) { item.action?() }
                 .disabled(item.action == nil)
+        }
+    }
+}
+
+/// View › Show/Hide Inspector (⌥⌘I), and Edit › Find Device (⌘F): the
+/// system's Find submenu, which also shows ⌘F, has nothing to search in the
+/// table, so this item comes first in the Edit menu and takes the key.
+struct WindowCommands: Commands {
+    @FocusedValue(\.inspectorToggle) private var inspector
+    @FocusedValue(\.findDevice) private var findDevice
+
+    var body: some Commands {
+        CommandGroup(after: .sidebar) {
+            Button(inspector?.isShown == false ? "Show Inspector" : "Hide Inspector") { inspector?.toggle() }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .disabled(inspector == nil)
+        }
+        CommandGroup(before: .textEditing) {
+            Button("Find Device") { findDevice?() }
+                .keyboardShortcut("f")
+                .disabled(findDevice == nil)
         }
     }
 }
