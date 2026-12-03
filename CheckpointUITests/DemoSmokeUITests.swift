@@ -197,6 +197,10 @@ final class DemoSmokeUITests: JTKitUITestCase {
         tap(app.buttons["Send Blank Push"].firstMatch, timeout: 20)
         tap(dialogButton("Send Blank Push"), timeout: 10)
         XCTAssertTrue(anyContaining("sent to \(mac1)").waitForExistence(timeout: 30), "The status bar doesn't say the command was sent")
+        // the inspector that sent it says so too
+        let said = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@",
+                                                        "sent to \(mac1)", "sent to \(mac1)"))
+        XCTAssertGreaterThanOrEqual(said.count, 2, "The inspector doesn't show the outcome")
     }
 
     /// A recovery secret opens in its sheet and closes with Done.
@@ -264,6 +268,29 @@ final class DemoSmokeUITests: JTKitUITestCase {
         tap(app.menuItems["Send Blank Push"].firstMatch)
         tap(dialogButton("Send Blank Push"), timeout: 10)
         XCTAssertTrue(anyContaining("sent to \(mac1)").waitForExistence(timeout: 30), "The status bar doesn't say the command was sent")
+    }
+
+    /// The inspector hides and shows (⌥⌘I, View menu) and keeps the selection;
+    /// ⌘F searches the list, and a device the search hides leaves the selection.
+    func test18InspectorAndSearch() {
+        // nothing selected: the inspector's placeholder
+        XCTAssertTrue(any("Select a Device").waitForExistence(timeout: 10), "The inspector has no placeholder")
+        lookUp([mac1, mac2])
+        select(mac1)
+        XCTAssertTrue(any("Activation Lock").waitForExistence(timeout: 20), "The inspector didn't show the device")
+        app.typeKey("i", modifierFlags: [.command, .option])
+        XCTAssertFalse(any("Activation Lock").waitForExistence(timeout: 3), "⌥⌘I didn't hide the inspector")
+        menu("View", "Show Inspector")
+        XCTAssertTrue(any("Activation Lock").waitForExistence(timeout: 10), "Show Inspector didn't bring back the same device")
+
+        // ⌘F, then part of the second Mac's serial: only it stays, and the
+        // first leaves the selection
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText(String(mac2.suffix(4)))
+        let one = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH '1 of 2' OR label BEGINSWITH '1 of 2'"),
+                                            object: deviceCount)
+        XCTAssertEqual(XCTWaiter.wait(for: [one], timeout: 10), .completed, "The search didn't narrow the list (\(countText()))")
+        XCTAssertTrue(any("Select a Device").waitForExistence(timeout: 10), "A device the search hid stayed selected")
     }
 
     /// Opening more than 10 records asks first; Cancel opens nothing.
