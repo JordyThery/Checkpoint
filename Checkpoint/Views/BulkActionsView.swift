@@ -378,6 +378,10 @@ struct BulkActionsView: View {
 
     var body: some View {
         Form {
+            // The last action on this selection, also where it was started.
+            if let outcome = model.outcome(for: reports.map(\.serial)) {
+                Section { ActionOutcomeRow(outcome: outcome) }
+            }
             Section {
                 LabeledContent("Selected Devices", value: "\(reports.count)")
                 LabeledContent("Computers", value: "\(computerCount)")
@@ -770,6 +774,8 @@ struct BulkActionsView: View {
     ///   "Couldn’t Change Site"; "Action Failed" without one.
     private func runReporting(failure: String? = nil, _ operation: @escaping () async throws -> String?) {
         failureTitle = failure
+        // the selection it started from, for its outcome row
+        let origin = reports.map(\.serial)
         isWorking = true
         model.beginAction()
         model.clearStatus()
@@ -777,13 +783,13 @@ struct BulkActionsView: View {
             defer { model.endAction() }
             do {
                 // In the window's status bar, not a pop-up to dismiss.
-                if let message = try await operation() { model.report(message) }
+                if let message = try await operation() { model.report(message, for: origin) }
             } catch where Stopping.isStop(error) {
                 // Stopped by the user: said in the status bar, not as a failure.
-                model.report(describe(error))
+                model.report(describe(error), for: origin)
             } catch {
                 errorMessage = describe(error)
-                model.report(describe(error), failed: true)
+                model.report(describe(error), failed: true, for: origin)
             }
             isWorking = false
         }

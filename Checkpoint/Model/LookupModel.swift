@@ -1051,12 +1051,24 @@ final class LookupModel {
         let text: String
         /// An action that failed: shown with a warning symbol (its alert shows too).
         var failed = false
+        /// The serials of the inspector selection the action started from;
+        /// nil for anything else (a lookup's count). That inspector shows it
+        /// too while the same devices are selected.
+        var origin: Set<String>?
     }
 
     private(set) var statusMessage: StatusMessage?
 
-    func report(_ message: String, failed: Bool = false) {
-        statusMessage = StatusMessage(text: message, failed: failed)
+    /// - Parameter serials: the selection the action started from, so its
+    ///   inspector can show the outcome too.
+    func report(_ message: String, failed: Bool = false, for serials: [String]? = nil) {
+        statusMessage = StatusMessage(text: message, failed: failed, origin: serials.map(Set.init))
+    }
+
+    /// The last outcome, when it came from an action on exactly these devices.
+    func outcome(for serials: [String]) -> StatusMessage? {
+        guard let statusMessage, let origin = statusMessage.origin, origin == Set(serials) else { return nil }
+        return statusMessage
     }
 
     /// When an action starts: the last outcome no longer describes what's on screen.

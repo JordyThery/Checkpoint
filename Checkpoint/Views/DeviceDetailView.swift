@@ -211,6 +211,10 @@ struct DeviceDetailView: View {
 
     var body: some View {
         Form {
+            // The last action on this device, also where it was started.
+            if let outcome = model.outcome(for: [report.serial]) {
+                Section { ActionOutcomeRow(outcome: outcome) }
+            }
             Section {
                 LabeledContent("Serial Number") {
                     Text(report.serial).monospaced().textSelection(.enabled)
@@ -1723,13 +1727,13 @@ struct DeviceDetailView: View {
             do {
                 try await operation()
                 // In the window's status bar, not a pop-up to dismiss.
-                if let successMessage { model.report(successMessage) }
+                if let successMessage { model.report(successMessage, for: [report.serial]) }
             } catch where Stopping.isStop(error) {
                 // Stopped by the user: said in the status bar, not as a failure.
-                model.report(describe(error))
+                model.report(describe(error), for: [report.serial])
             } catch {
                 errorMessage = describe(error)
-                model.report(describe(error), failed: true)
+                model.report(describe(error), failed: true, for: [report.serial])
             }
             isWorking = false
             syncSelections()
