@@ -484,7 +484,7 @@ struct AppleReadTests {
         let end = Date(timeIntervalSince1970: 1_800_000_000)
         let page = try await rig.client.auditEvents(serial: "TESTMAC0001", start: start, end: end, cursor: "a+b c")
         #expect(page.events.map(\.id) == ["2", "3", "1", "4"])
-        #expect(page.events.map(\.summary) == ["Assigned to Jamf Pro", "Unassigned from Old MDM", "Added from a reseller", "Some New Event"])
+        #expect(page.events.map(\.summary) == ["Assigned to Jamf Pro", "Unassigned from Old MDM", "Added from a reseller", "Some new event"])
         #expect(page.events.first?.isFailure == true)
         #expect(page.nextCursor == "next+1")
         let request = try #require(rig.api.first)

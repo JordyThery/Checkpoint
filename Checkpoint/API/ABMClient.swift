@@ -99,9 +99,85 @@ extension ABM.AuditEvent {
         case "SUBJECT_HAS_APPLECARE_PURCHASE_REMOVED": "AppleCare coverage removed"
         case "SUBJECT_HAS_ICLOUD_STORAGE_PURCHASE_ADDED": "iCloud storage added"
         case "SUBJECT_HAS_ICLOUD_STORAGE_PURCHASE_REMOVED": "iCloud storage removed"
+        case "WEBHOOK_CREATED": "Webhook created"
+        case "WEBHOOK_UPDATED": "Webhook updated"
+        case "WEBHOOK_DELETED": "Webhook deleted"
+        case "ROLE_CREATED": "Role created"
+        case "ROLE_UPDATED": "Role updated"
+        case "IDP_CREATED": "Identity provider created"
+        case "IDP_UPDATED": "Identity provider updated"
+        case "IDP_DELETED": "Identity provider deleted"
+        case "EXTERNAL_ACCOUNT_INVITED": "External account invited"
         default:
-            (type ?? "Event").replacingOccurrences(of: "_", with: " ").capitalized
+            // a type Checkpoint doesn't know yet still reads as words
+            Self.readable(type) ?? "Event"
         }
+    }
+
+    /// Apple's category in words, e.g. "Access management"; nil when Apple
+    /// sent none. Categories from Apple Business API 2.7 and 2.8 included;
+    /// one added later reads as its words.
+    nonisolated var categoryName: String? {
+        switch category?.uppercased() {
+        case nil, "": nil
+        case "ORGANIZATION": "Organization"
+        case "ACCOUNT_ACTIVITY": "Account activity"
+        case "DEVICE_INVENTORY": "Device inventory"
+        case "PURCHASING": "Purchasing"
+        case "DEVICE_MANAGEMENT": "Device management"
+        case "ACCESS_MANAGEMENT": "Access management"
+        case "WEBHOOK_ACTIVITY": "Webhook activity"
+        default: Self.readable(category)
+        }
+    }
+
+    /// What the event changed, in words, e.g. "Identity provider"; nil when
+    /// Apple sent none.
+    nonisolated var subjectTypeName: String? {
+        switch subjectType?.uppercased() {
+        case nil, "": nil
+        case "ORGANIZATION": "Organization"
+        case "USER": "User"
+        case "LOCATION": "Location"
+        case "DEVICE": "Device"
+        case "COLLECTION": "Collection"
+        case "DEVICE_MANAGEMENT_SETTING": "Device management setting"
+        case "SUBSCRIPTION": "Subscription"
+        case "DOMAIN": "Domain"
+        case "API_USER": "API account"
+        case "ROLE": "Role"
+        case "IDP": "Identity provider"
+        case "INVITATION": "Invitation"
+        case "WEBHOOK": "Webhook"
+        default: Self.readable(subjectType)
+        }
+    }
+
+    /// The category, and the subject type when it isn't the device itself,
+    /// for the history row: "Access management · Role".
+    nonisolated var context: String? {
+        let subject = subjectType?.uppercased() == "DEVICE" ? nil : subjectTypeName
+        let parts = [categoryName, subject].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// An uppercase identifier as a sentence: "ROLE_UPDATED" → "Role
+    /// updated", keeping the abbreviations Apple uses ("API", "MDM",
+    /// "iCloud", "identity provider" for IDP). Nil for nothing.
+    nonisolated static func readable(_ raw: String?) -> String? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let words = raw.split(whereSeparator: { $0 == "_" || $0 == " " }).map { word -> String in
+            switch word.uppercased() {
+            case "API", "MDM", "DEP", "OS": word.uppercased()
+            case "ICLOUD": "iCloud"
+            case "IDP": "identity provider"
+            default: word.lowercased()
+            }
+        }
+        let text = words.joined(separator: " ")
+        // "iCloud" keeps its lowercase i at the start of a sentence, as Apple writes it
+        guard !text.hasPrefix("iCloud") else { return text }
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 }
 

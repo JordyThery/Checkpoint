@@ -550,6 +550,7 @@ struct DeviceDetailView: View {
                 [
                     withTime ? DateFormatting.short(event.dateTime) : DateFormatting.dateOnly(event.dateTime),
                     event.actorName ?? "",
+                    event.context ?? "",
                 ]
                 .filter { !$0.isEmpty }
                 .joined(separator: " · ")
