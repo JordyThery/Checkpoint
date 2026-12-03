@@ -16,7 +16,7 @@ A macOS app for Mac admins and MSPs. Enter serial numbers (typed, pasted, from a
 - Never have Checkpoint open in both at the same time.
 - After merging into main, push main to origin straight away (keep GitHub in sync).
 - Jordy is not a programmer: explain changes in plain language, work in small steps, and wait for his go before starting a planned feature.
-- JTKit: minimum and resolved version 1.13.1 (from 1.3.2, in 2.11.0). Task-group and `async let` children keep their result in a local and return once (swiftlang/swift#93208, Release builds): keep that shape in new children.
+- JTKit: minimum and resolved version 1.15.0 (in 2.12.0). Task-group and `async let` children keep their result in a local and return once (swiftlang/swift#93208, Release builds): keep that shape in new children.
 
 ## Architecture
 
