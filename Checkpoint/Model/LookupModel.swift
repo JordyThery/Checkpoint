@@ -155,8 +155,9 @@ extension MDMCommand {
     /// Device" (JTKit's `title(on:)`).
     ///
     /// Adding or removing a command means a row in the privileges table in
-    /// `docs/permissions.md`, and one in `docs/platform-api.md` if the gateway
-    /// cannot carry it.
+    /// `docs/permissions.md` and in the README's Permissions tables (checked by
+    /// `ReadmePermissionsTests`), and one in `docs/platform-api.md` if the
+    /// gateway cannot carry it.
     static func commands(for kind: Checkpoint.DeviceKind, product: MDMProduct = .jamfPro) -> [MDMCommand] {
         switch (product, kind) {
         case (.jamfPro, .computer):

@@ -1,6 +1,6 @@
 # Permissions
 
-What to grant Apple Business or Apple School Manager, and Jamf Pro or Jamf School, so Checkpoint can do its work. Grant only what you intend to use: every feature degrades on its own, so a missing privilege disables one thing rather than breaking the app.
+What to grant Apple Business or Apple School Manager, and Jamf Pro or Jamf School, so Checkpoint can do its work. The README’s [Permissions](../README.md#permissions) tables list every permission with its endpoint; this page explains them per feature. Grant only what you intend to use: apart from reading devices, every feature degrades on its own, so a missing privilege disables one thing rather than breaking the app.
 
 For a Platform API connection, permissions work differently — see [Platform API](platform-api.md) instead. The Platform API is Jamf Pro only. For an Intune tenant, see [Intune](intune.md): its three Graph permissions are listed there, next to everything else that differs about that product.
 
@@ -30,13 +30,14 @@ A different product from Jamf Pro with a much smaller API, so Checkpoint shows l
 
 Create the key under **Organization › Settings › API › Add API Key**. Authentication is the **Network ID** as the user and the **API key** as the password; the Network ID is under **Devices › Enroll Device(s)**.
 
-Each key carries its own list of permitted methods, chosen when you create it. Grant only what you intend to use: a missing method refuses one feature rather than the connection, and Checkpoint reports it as a missing method rather than as bad credentials.
+Each key carries its own list of permitted methods, chosen when you create it. Test Connection needs **Get locations**, and every lookup **Get devices**. Beyond those, grant only what you intend to use: a missing method refuses one feature rather than the connection, and Checkpoint reports it as a missing method rather than as bad credentials.
 
 | Feature | Methods the key needs |
 | --- | --- |
+| Test Connection | Get locations |
 | Device lookup, location display, ADE profile, last check-in | Get devices, Get locations |
 | Looking up a group | Get device groups, Get devices |
-| Passcode state | Get device details |
+| Passcode state, and the time zone check-in times are read in | Get device details |
 | Update Inventory | Refresh device inventory |
 | Restart Device | Restart device |
 | Wipe | Wipe device |
@@ -56,7 +57,7 @@ Timestamps come back in the instance’s own time zone with no offset attached. 
 
 ## Jamf Pro
 
-Create an API client under **Settings › API Roles and Clients**, and grant its role the privileges for the features you want.
+Create an API client under **Settings › API Roles and Clients**, and grant its role the privileges for the features you want. **Read Computers** and **Read Mobile Devices** are required: every lookup reads both.
 
 | Feature | Privilege |
 | --- | --- |
@@ -73,10 +74,11 @@ Create an API client under **Settings › API Roles and Clients**, and grant its
 | Recovery Lock password | View Recovery Lock |
 | Device lock PIN | View Computer Device Lock Pin |
 | Managed local administrator accounts and passwords | View Local Admin Password |
+| The rotation time quoted before a local administrator password is shown | Read User-Initiated Enrollment, Update Local Admin Password Settings |
 
 ### MDM commands
 
-Every command needs **View MDM command information in Jamf Pro API**, plus the privilege for that specific command.
+Each command needs the privilege in the table. Lock, Restart, Shut Down and Clear Passcode go through Jamf Pro’s MDM command endpoint, which also needs **View MDM command information in Jamf Pro API**; so does Send Blank Push.
 
 | Command | Privilege |
 | --- | --- |
@@ -93,7 +95,7 @@ Every command needs **View MDM command information in Jamf Pro API**, plus the p
 | Shut Down Device | Send Mobile Device Shut Down Command |
 | Update Inventory | Send Inventory Requests to Mobile Devices |
 | Renew MDM Profile | Send Command to Renew MDM Profile |
-| Send Blank Push | Send Declarative Management Command |
+| Send Blank Push | View MDM command information in Jamf Pro API; Send Declarative Management Command for the entry in the device’s management history |
 | Redeploy Jamf Framework | Send Computer Remote Command to Install Package, Read Computer Check-In |
 
 Jamf Pro has no single "Read Computer Groups" privilege: smart and static are separate. Checkpoint lists both kinds together, so granting only one half hides the other from the group picker.
