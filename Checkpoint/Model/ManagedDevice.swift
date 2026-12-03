@@ -99,6 +99,9 @@ struct ManagedDeviceInfo: Sendable {
     var awaitingConfiguration: Bool?
     var lockdownModeEnabled: Bool?
     var returnToServiceEnabled: Bool?
+    /// Jamf Pro: why the PreStage scope couldn't be read. The PreStage is
+    /// then unknown, never "None".
+    var prestageReadError: String?
 }
 
 /// A Mac's FileVault state, as reported by inventory.

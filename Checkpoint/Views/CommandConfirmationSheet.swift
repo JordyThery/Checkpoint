@@ -100,6 +100,8 @@ struct CommandConfirmationSheet: View {
                 onConfirm(approval, offersNotifyUser && notifyUser)
             }
             .disabled(problem != nil)
+            // why it's dimmed, read with the button
+            .accessibilityHint(problem ?? "")
         }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)

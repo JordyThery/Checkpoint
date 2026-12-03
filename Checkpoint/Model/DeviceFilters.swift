@@ -93,7 +93,9 @@ nonisolated struct DeviceFilters: Equatable {
             && orderNumber.matches(report.abm.value?.device.orderNumber, hasRecord: report.abm.value != nil)
             && purchaseSource.matches(report.abm.value?.device.purchaseSourceType, hasRecord: report.abm.value != nil)
             && dateAdded.matches(report.abm.value?.device.addedToOrgDateTime, hasRecord: report.abm.value != nil)
-            && prestage.matches(report.mdm.value?.prestageID, hasRecord: report.mdm.value != nil)
+            // an unreadable scope is unknown: neither None nor a PreStage
+            && prestage.matches(report.mdm.value?.prestageID,
+                                hasRecord: report.mdm.value != nil && report.mdm.value?.prestageReadError == nil)
             && site.matches(report.mdm.value?.groupingID, hasRecord: report.mdm.value != nil)
             && department.matches(report.mdm.value?.department, hasRecord: report.mdm.value != nil)
             && building.matches(report.mdm.value?.building, hasRecord: report.mdm.value != nil)
@@ -240,6 +242,8 @@ nonisolated struct DeviceFilters: Equatable {
         case lockdownMode
         case notADEEnrolled
         case unassignedWithRecord
+        /// Apple or the MDM couldn't read the device.
+        case readFailed
         case multipleMDMRecords
         case assignedElsewhere
         case staleMDMRecord
@@ -262,6 +266,7 @@ nonisolated struct DeviceFilters: Equatable {
             case .lockdownMode: "Lockdown Mode on"
             case .notADEEnrolled: "Not enrolled through ADE"
             case .unassignedWithRecord: "Has a record, unassigned in Apple"
+            case .readFailed: "Couldn’t be read"
             case .multipleMDMRecords: "Records on several connections"
             case .assignedElsewhere: "Record not on the assigned connection"
             case .staleMDMRecord: "Stale record elsewhere"
@@ -316,6 +321,10 @@ nonisolated struct DeviceFilters: Equatable {
                 // from the report itself so it works in any scope.
                 guard let abm = report.abm.value, report.mdm.value != nil else { return false }
                 return abm.isReleased || (abm.mdmServerID == nil && !abm.assignmentUnknown)
+            case .readFailed:
+                if case .failed = report.abm { return true }
+                if case .failed = report.mdm { return true }
+                return false
             case .multipleMDMRecords:
                 return !report.otherRecords.isEmpty
             case .assignedElsewhere:
@@ -499,7 +508,7 @@ nonisolated struct FilterOptions {
                 if let id = mdm.prestageID {
                     let name = mdm.prestageName ?? id
                     prestageCounts[id] = (name, (prestageCounts[id]?.count ?? 0) + 1)
-                } else {
+                } else if mdm.prestageReadError == nil {
                     prestageNone += 1
                 }
                 if let id = mdm.groupingID {

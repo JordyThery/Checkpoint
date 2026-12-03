@@ -49,6 +49,8 @@ struct OrderPickerView: View {
                     } label: {
                         Label("Read Again", systemImage: "arrow.clockwise")
                             .labelStyle(.iconOnly)
+                            .frame(minWidth: 20, minHeight: 20)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .help("Read the organization again")
@@ -61,6 +63,10 @@ struct OrderPickerView: View {
                     .disabled(selection == nil)
         }
         .frame(width: 460, height: 420)
+        // the footer's message is read out when it appears
+        .onChange(of: errorMessage) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
         .task {
             let unread = model.organizationsAwaitingRead.map(\.displayName)
             if unread.isEmpty {
@@ -99,11 +105,19 @@ struct OrderPickerView: View {
                     .padding(.horizontal, 28)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if orders.isEmpty, let errorMessage {
+            ContentUnavailableView {
+                Label("Couldn’t Read the Organization", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(errorMessage)
+            } actions: {
+                Button("Read Again") { Task { await load(refresh: true) } }
+            }
         } else if orders.isEmpty {
             ContentUnavailableView(
                 "No Orders",
                 systemImage: "shippingbox",
-                description: Text("No device in this \(model.abmKind.label) organization has an order number, or the organization couldn’t be read.")
+                description: Text("No device in this \(model.abmKind.label) organization has an order number.")
             )
         } else {
             // A field of its own: a sheet has no toolbar to hold a search field.
@@ -114,6 +128,7 @@ struct OrderPickerView: View {
                     Text(order.number)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .help(order.number)
                     Spacer()
                     Text(LookupModel.deviceCount(order.count))
                         .font(.caption)
@@ -138,6 +153,10 @@ struct OrderPickerView: View {
             await model.refreshOrganizationsInScope()
         }
         orders = await model.abmOrders()
+        // an organization that couldn't be read is said, not left out silently
+        let unread = model.unreadOrganizationsInScope
+        errorMessage = unread.isEmpty ? nil
+            : "Couldn’t read \(unread.formatted(.list(type: .and))). Its orders aren’t listed; the activity log has the reason."
         isLoading = false
     }
 

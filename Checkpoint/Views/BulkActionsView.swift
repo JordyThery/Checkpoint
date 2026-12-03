@@ -17,6 +17,8 @@ struct BulkActionsView: View {
     /// Jamf School location, that product's equivalent of a site.
     @State private var locationSelection: BulkChoice = .none
     @State private var isWorking = false
+    /// The failure alert's title for the action that failed.
+    @State private var failureTitle: String?
     @State private var errorMessage: String?
     @State private var pending: PendingAction?
     /// The selection as it was when the pending dialog was asked: the dialog
@@ -450,7 +452,7 @@ struct BulkActionsView: View {
         .onChange(of: currentSiteState) { _, newValue in siteSelection = newValue }
         .onChange(of: currentLocationState) { _, newValue in locationSelection = newValue }
         .alert(
-            "Action Failed",
+            failureTitle ?? "Action Failed",
             isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
         ) {
             Button("OK", role: .cancel) {}
@@ -459,7 +461,8 @@ struct BulkActionsView: View {
         }
         .sheet(item: $typed) { item in
             CommandConfirmationSheet(confirmation: item.confirmation) { approval, notifyingUser in
-                perform(item.action, on: item.reports, approval: approval, notifyingUser: notifyingUser)
+                perform(item.action, on: item.reports, approval: approval, notifyingUser: notifyingUser,
+                        title: item.confirmation.actionTitle)
             }
         }
         .confirmationDialog(
@@ -655,26 +658,33 @@ struct BulkActionsView: View {
             if let write = appleWrite(for: pending), let confirmation = appleDialog {
                 Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
                     let approval = try? confirmation.approve()
-                    run { try await model.perform(write, reports: asked, approval: approval) }
+                    run(done: "\(confirmation.actionTitle): done for \(LookupModel.deviceCount(asked.count)).",
+                        failure: "Couldn’t \(confirmation.actionTitle)") {
+                        try await model.perform(write, reports: asked, approval: approval)
+                    }
                 }
             }
         case .applyComputerPrestage:
             Button("Change PreStage") {
-                run { try await model.setPrestage(reports: asked, to: computerPrestageSelection.appliedID, kind: .computer) }
+                run(done: "PreStage changed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Change PreStage") {
+                    try await model.setPrestage(reports: asked, to: computerPrestageSelection.appliedID, kind: .computer)
+                }
             }
         case .applyMobilePrestage:
             Button("Change PreStage") {
-                run { try await model.setPrestage(reports: asked, to: mobilePrestageSelection.appliedID, kind: .mobileDevice) }
+                run(done: "PreStage changed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Change PreStage") {
+                    try await model.setPrestage(reports: asked, to: mobilePrestageSelection.appliedID, kind: .mobileDevice)
+                }
             }
         case .applySite:
             Button("Change Site") {
                 let siteID = siteSelection.appliedID ?? "-1"
-                run { try await model.setSite(reports: asked, to: siteID) }
+                run(done: "Site changed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Change Site") { try await model.setSite(reports: asked, to: siteID) }
             }
         case .applyLocation:
             Button("Change Location") {
                 let locationID = locationSelection.appliedID
-                run {
+                run(done: "Location changed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Change Location") {
                     guard let locationID else { return }
                     try await model.setLocation(reports: asked, to: locationID)
                 }
@@ -685,12 +695,17 @@ struct BulkActionsView: View {
                 role: .destructive
             ) {
                 let approval = try? model.deleteConfirmation(reports: asked)?.approve()
-                run { try await model.deleteMDMRecord(reports: asked, approval: approval) }
+                run(done: "\(actionProduct.removeRecordActionPlural): done for \(LookupModel.deviceCount(asked.count)).",
+                    failure: "Couldn’t \(actionProduct.removeRecordActionPlural)") {
+                    try await model.deleteMDMRecord(reports: asked, approval: approval)
+                }
             }
         case .removeStaleRecords:
             Button("Remove Stale Records", role: .destructive) {
                 let approval = try? model.staleRemovalConfirmation(reports: asked).approve()
-                run { try await model.removeStaleRecords(reports: asked, approval: approval) }
+                run(done: "Stale records removed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Remove Stale Records") {
+                    try await model.removeStaleRecords(reports: asked, approval: approval)
+                }
             }
         case .command(let command):
             Button(command.title(for: actionProduct), role: command.isDestructive ? .destructive : nil) {
@@ -714,33 +729,47 @@ struct BulkActionsView: View {
     /// What a typed confirmation confirmed, with its approval, for the
     /// devices it was asked for.
     private func perform(_ action: TypedConfirmation.Action, on reports: [DeviceReport],
-                         approval: MDMCommand.Confirmation.Approval, notifyingUser: Bool = false) {
+                         approval: MDMCommand.Confirmation.Approval, notifyingUser: Bool = false, title: String) {
         switch action {
         case .command(let command): execute(command, on: reports, approval: approval, notifyingUser: notifyingUser)
-        case .deleteRecord: run { try await model.deleteMDMRecord(reports: reports, approval: approval) }
-        case .removeStaleRecords: run { try await model.removeStaleRecords(reports: reports, approval: approval) }
-        case .apple(let write): run { try await model.perform(write, reports: reports, approval: approval) }
+        case .deleteRecord:
+            run(done: "\(actionProduct.removeRecordActionPlural): done for \(LookupModel.deviceCount(reports.count)).",
+                failure: "Couldn’t \(actionProduct.removeRecordActionPlural)") {
+                try await model.deleteMDMRecord(reports: reports, approval: approval)
+            }
+        case .removeStaleRecords:
+            run(done: "Stale records removed for \(LookupModel.deviceCount(reports.count)).", failure: "Couldn’t Remove Stale Records") {
+                try await model.removeStaleRecords(reports: reports, approval: approval)
+            }
+        case .apple(let write):
+            run(done: "\(title): done for \(LookupModel.deviceCount(reports.count)).", failure: "Couldn’t \(title)") {
+                try await model.perform(write, reports: reports, approval: approval)
+            }
         }
     }
 
     private func execute(_ command: MDMCommand, on reports: [DeviceReport], approval: MDMCommand.Confirmation.Approval?,
                          notifyingUser: Bool = false) {
         let product = actionProduct
-        runReporting {
+        runReporting(failure: "Couldn’t Send \(command.title(for: product))") {
             let sent = try await model.sendCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser)
             return "\(command.title(for: product))\(notifyingUser ? " (asking the user)" : ""): sent to \(LookupModel.deviceCount(sent)) in \(product.label)."
         }
     }
 
-    private func run(_ operation: @escaping () async throws -> Void) {
-        runReporting {
+    /// - Parameter done: said in the status bar (and to VoiceOver) when it succeeds.
+    private func run(done: String? = nil, failure: String? = nil, _ operation: @escaping () async throws -> Void) {
+        runReporting(failure: failure) {
             try await operation()
-            return nil
+            return done
         }
     }
 
     /// Runs an action; a message it returns is shown when it succeeds.
-    private func runReporting(_ operation: @escaping () async throws -> String?) {
+    /// - Parameter failure: the alert's title when it fails, e.g.
+    ///   "Couldn’t Change Site"; "Action Failed" without one.
+    private func runReporting(failure: String? = nil, _ operation: @escaping () async throws -> String?) {
+        failureTitle = failure
         isWorking = true
         model.beginAction()
         model.clearStatus()

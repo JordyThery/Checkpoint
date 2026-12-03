@@ -8,6 +8,7 @@ struct ContentView: View {
     @Environment(UpdateChecker.self) private var updates
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openURL) private var openURL
+    @Environment(\.undoManager) private var undoManager
     @State private var serialsText = ""
     @State private var selection = Set<DeviceReport.ID>()
     @State private var showingImporter = false
@@ -365,6 +366,12 @@ struct ContentView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(status.text)
+                    // rows that couldn't be read: only those, read again
+                    if !model.failedSerials.isEmpty, !model.isBusy {
+                        Button("Look Up Failed Again") { Task { await model.lookUpFailedAgain() } }
+                            .buttonStyle(.link)
+                            .help("Read only the devices that couldn’t be read")
+                    }
                 }
                 Spacer()
                 if !model.reports.isEmpty {
@@ -415,6 +422,8 @@ struct ContentView: View {
             } label: {
                 Label("Hide Message", systemImage: "xmark")
                     .labelStyle(.iconOnly)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .help("Hide this message. It can be brought back in Settings.")
@@ -612,6 +621,8 @@ struct ContentView: View {
                     if let url = report.mdm.value?.webURL {
                         Link(destination: url) {
                             Image(systemName: "arrow.up.forward.app")
+                                .frame(minWidth: 20, minHeight: 20)
+                                .contentShape(Rectangle())
                                 .accessibilityLabel("Open in \(model.product(for: report).label)")
                         }
                         .help("Open in \(model.product(for: report).label)")
@@ -743,7 +754,11 @@ struct ContentView: View {
         .customizationID("osVersion")
         if model.mdmCapabilities.contains(.enrollmentProfileName) {
             TableColumn(model.enrollmentProfileColumnLabel, value: \.enrollmentProfileText) { (report: DeviceReport) in
-                FetchText(state: report.mdm) { $0.prestageName ?? "None" }
+                if let error = report.mdm.value?.prestageReadError {
+                    ErrorCellLabel(message: "PreStage scope couldn’t be read: \(error)")
+                } else {
+                    FetchText(state: report.mdm) { $0.prestageName ?? "None" }
+                }
             }
             .customizationID("enrollmentProfile")
         }
@@ -945,10 +960,21 @@ struct ContentView: View {
         }
     }
 
+    /// Empties the list and the results; Edit › Undo Clear puts both back
+    /// without another lookup.
     private func clear() {
+        let savedText = serialsText
+        let savedReports = model.reports
         serialsText = ""
         selection.removeAll()
         model.clearReports()
+        guard !savedText.isEmpty || !savedReports.isEmpty else { return }
+        undoManager?.registerUndo(withTarget: model) { [self] model in
+            if model.restoreReports(savedReports) || savedReports.isEmpty {
+                serialsText = savedText
+            }
+        }
+        undoManager?.setActionName("Clear")
     }
 
     /// Above this many records, opening them asks first: each is a browser tab.
@@ -1087,7 +1113,7 @@ private extension DeviceReport {
     }
 
     var enrollmentProfileText: String {
-        mdm.sortText { $0.prestageName ?? "None" }
+        mdm.sortText { $0.prestageReadError == nil ? $0.prestageName ?? "None" : "Couldn’t load" }
     }
 
     var locationText: String {
@@ -1189,7 +1215,7 @@ private struct ErrorCellLabel: View {
                 .help(message)
         } else {
             Label {
-                Text("Error")
+                Text("Couldn’t load")
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
@@ -1206,9 +1232,9 @@ struct FetchText<Value: Sendable>: View {
     var body: some View {
         switch state {
         case .pending:
-            Text("…").foregroundStyle(.tertiary)
+            Text("…").foregroundStyle(.secondary).accessibilityLabel("Loading")
         case .notConfigured, .notFound:
-            Text("—").foregroundStyle(.tertiary)
+            Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
         case .failed(let message):
             ErrorCellLabel(message: message)
         case .found(let value):
@@ -1226,9 +1252,9 @@ struct MigrationCell: View {
     var body: some View {
         switch state {
         case .pending:
-            Text("…").foregroundStyle(.tertiary)
+            Text("…").foregroundStyle(.secondary).accessibilityLabel("Loading")
         case .notConfigured, .notFound:
-            Text("—").foregroundStyle(.tertiary)
+            Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
         case .failed(let message):
             ErrorCellLabel(message: message)
         case .found(let info):
@@ -1245,7 +1271,7 @@ struct MigrationCell: View {
                           ? "The device migrated to its assigned service."
                           : "No migration is scheduled. Apple reports a canceled migration and an unsuccessful one the same way, so this covers both. The organization assignment is unaffected.")
             } else {
-                Text("—").foregroundStyle(.tertiary)
+                Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
             }
         }
     }

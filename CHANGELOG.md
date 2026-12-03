@@ -6,6 +6,12 @@
 - Jamf Pro’s Setup Assistant, Lockdown Mode and Return to Service states in the inspector, and columns and filters for the first two. Across several connections, a device that Apple and Jamf Pro agree on but that is still waiting in Setup Assistant is a finding. A state Jamf Pro doesn’t report reads as Unknown in the inspector.
 - FileVault reads correctly on Macs whose user turned it on, when Jamf Pro’s boot volume state is missing or unknown.
 - The device history names Apple’s newer event categories and types, including access management, roles, identity providers, invitations and webhooks.
+- A read that fails is shown as “Couldn’t load” with the reason, never as an answer: the PreStage column no longer reads “None”, and the inspector’s Software Update, Passcode, Compliance and local administrator rows say when they couldn’t be read. Findings that rest on a token or Apple Device Management read that failed are marked unverified, so Remove Stale Records never acts on them.
+- After a lookup, the status bar says how many devices couldn’t be read, a filter finds them, and Look Up Failed Again reads only those.
+- Edit › Undo Clear brings back the serial list and the results.
+- Pressing Return in the Asset Tag field asks to apply it; a tag not yet applied is marked.
+- VoiceOver announces the outcome of every action and the messages in the group and order pickers; history rows, revealed keys and table placeholders read more clearly.
+- The order picker says which organization couldn’t be read and offers Read Again; the group picker offers Try Again.
 - Requests to Jamf, Apple and Microsoft identify Checkpoint and its version in the form Jamf recommends.
 
 ## 2.11.0 — 2026-11-28
