@@ -321,7 +321,7 @@ struct BulkActionsView: View {
     /// The command's confirmation, from its button or the Device menu.
     private func requestCommand(_ command: MDMCommand) {
         guard let confirmation = model.commandConfirmation(command, reports: reports) else { return }
-        if confirmation.needsTyping {
+        if confirmation.opensSheet {
             typed = TypedConfirmation(confirmation: confirmation, action: .command(command), reports: reports)
         } else {
             ask(.command(command))
@@ -349,7 +349,7 @@ struct BulkActionsView: View {
         actions.commands = MDMCommand.allInDisplayOrder.filter { commandCount($0) > 0 }.map { command in
             let unavailable = model.mdmActionUnavailableReason(for: reports)
                 ?? model.unavailabilityReason(for: command, reports: reports)
-            let opensSheet = model.commandConfirmation(command, reports: reports)?.needsTyping == true
+            let opensSheet = model.commandConfirmation(command, reports: reports)?.opensSheet == true
             return DeviceMenuItem(id: command.rawValue,
                                   title: counted(command.title(for: product), commandCount(command), opensSheet: opensSheet),
                                   isDestructive: command.isDestructive,
@@ -364,7 +364,7 @@ struct BulkActionsView: View {
         let unavailable = model.mdmActionUnavailableReason(for: reports)
             ?? model.unavailabilityReason(for: command, reports: reports)
         // An ellipsis when it opens a sheet to type into (a PIN, the number).
-        let opensSheet = model.commandConfirmation(command, reports: reports)?.needsTyping == true
+        let opensSheet = model.commandConfirmation(command, reports: reports)?.opensSheet == true
         Button(counted(command.title(for: actionProduct), commandCount(command), opensSheet: opensSheet),
                role: command.isDestructive ? .destructive : nil) {
             requestCommand(command)
@@ -458,8 +458,8 @@ struct BulkActionsView: View {
             Text(errorMessage ?? "")
         }
         .sheet(item: $typed) { item in
-            CommandConfirmationSheet(confirmation: item.confirmation) { approval in
-                perform(item.action, on: item.reports, approval: approval)
+            CommandConfirmationSheet(confirmation: item.confirmation) { approval, notifyingUser in
+                perform(item.action, on: item.reports, approval: approval, notifyingUser: notifyingUser)
             }
         }
         .confirmationDialog(
@@ -714,20 +714,21 @@ struct BulkActionsView: View {
     /// What a typed confirmation confirmed, with its approval, for the
     /// devices it was asked for.
     private func perform(_ action: TypedConfirmation.Action, on reports: [DeviceReport],
-                         approval: MDMCommand.Confirmation.Approval) {
+                         approval: MDMCommand.Confirmation.Approval, notifyingUser: Bool = false) {
         switch action {
-        case .command(let command): execute(command, on: reports, approval: approval)
+        case .command(let command): execute(command, on: reports, approval: approval, notifyingUser: notifyingUser)
         case .deleteRecord: run { try await model.deleteMDMRecord(reports: reports, approval: approval) }
         case .removeStaleRecords: run { try await model.removeStaleRecords(reports: reports, approval: approval) }
         case .apple(let write): run { try await model.perform(write, reports: reports, approval: approval) }
         }
     }
 
-    private func execute(_ command: MDMCommand, on reports: [DeviceReport], approval: MDMCommand.Confirmation.Approval?) {
+    private func execute(_ command: MDMCommand, on reports: [DeviceReport], approval: MDMCommand.Confirmation.Approval?,
+                         notifyingUser: Bool = false) {
         let product = actionProduct
         runReporting {
-            let sent = try await model.sendCommand(command, reports: reports, approval: approval)
-            return "\(command.title(for: product)): sent to \(LookupModel.deviceCount(sent)) in \(product.label)."
+            let sent = try await model.sendCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser)
+            return "\(command.title(for: product))\(notifyingUser ? " (asking the user)" : ""): sent to \(LookupModel.deviceCount(sent)) in \(product.label)."
         }
     }
 

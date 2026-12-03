@@ -231,3 +231,9 @@ extension LookupModel {
         secret.confirmation(account: account, rotation: rotationPhrase(rotationTime))
     }
 }
+
+extension MDMCommand.Confirmation {
+    /// Shown in `CommandConfirmationSheet` rather than a dialog: something
+    /// has to be typed, or Restart Computer offers to ask the Mac's user.
+    var opensSheet: Bool { needsTyping || command?.canNotifyUser == true }
+}

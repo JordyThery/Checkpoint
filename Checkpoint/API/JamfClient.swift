@@ -702,10 +702,12 @@ actor JamfClient {
 
     /// Sends an MDM command; JTKit routes it, per device. The approval (with
     /// the PIN of Lock and Wipe Computer) comes from the confirmation.
+    /// `notifyingUser`: Restart Computer asks the Mac's user instead of
+    /// restarting at once; every other command ignores it.
     func send(_ command: MDMCommand, to targets: [MDMCommand.Target],
-              approval: MDMCommand.Confirmation.Approval?) async throws -> MDMCommand.Result {
+              approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) async throws -> MDMCommand.Result {
         try commandGuard.check(command, "\(command.title) (Jamf Pro client), \(LookupModel.deviceCount(targets.count))")
-        return try await jamf().send(command, to: targets, approval: approval)
+        return try await jamf().send(command, to: targets, approval: approval, notifyingUser: notifyingUser)
     }
 
     func deleteComputer(id: String) async throws {

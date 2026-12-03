@@ -5,15 +5,19 @@ import SwiftUI
 /// first (JTKit's rules): the PIN twice for Lock and Wipe
 /// Computer, and the number of devices for anything that can't be undone
 /// on two or more devices. The connection is named, and why fewer devices
-/// than selected receive it is said before anything is typed. When nothing
-/// has to be typed, the inspectors use a dialog instead.
+/// than selected receive it is said before anything is typed. Restart
+/// Computer comes here too, for its choice to ask the Mac's user instead of
+/// restarting at once (off until chosen). Otherwise, when nothing has to be
+/// typed, the inspectors use a dialog instead (`opensSheet`).
 struct CommandConfirmationSheet: View {
     let confirmation: MDMCommand.Confirmation
     /// Called with the confirmation's approval (carrying the PIN, when one
-    /// is asked) once everything matches.
-    let onConfirm: (MDMCommand.Confirmation.Approval) -> Void
+    /// is asked) and whether Restart Computer asks the user, once
+    /// everything matches.
+    let onConfirm: (MDMCommand.Confirmation.Approval, _ notifyingUser: Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var notifyUser = false
     @State private var pin = ""
     @State private var pinAgain = ""
     @State private var typedCount = ""
@@ -25,6 +29,16 @@ struct CommandConfirmationSheet: View {
         confirmation.problem(typedCount: typedCount, pin: pin, pinAgain: pinAgain)
     }
 
+    private var offersNotifyUser: Bool { confirmation.command?.canNotifyUser == true }
+
+    /// The consequence as the choice stands.
+    private var message: String {
+        guard offersNotifyUser, let command = confirmation.command, let product = confirmation.product else {
+            return confirmation.message
+        }
+        return command.consequence(on: product, notifyingUser: notifyUser)
+    }
+
     var body: some View {
         SheetFrame(title: confirmation.title,
                    systemImage: confirmation.isDestructive ? "exclamationmark.triangle" : "paperplane") {
@@ -34,10 +48,17 @@ struct CommandConfirmationSheet: View {
                         Text(connectionLine)
                             .fontWeight(.semibold)
                     }
-                    Text(confirmation.message)
+                    Text(message)
                     if let explanation = confirmation.explanation {
                         Text(explanation)
                             .foregroundStyle(.secondary)
+                    }
+                }
+                if offersNotifyUser {
+                    Section {
+                        Toggle("Ask the user to restart", isOn: $notifyUser)
+                    } footer: {
+                        Text("The user can restart when it suits them, or dismiss the request. Needs macOS 11.4 or later.")
                     }
                 }
                 if confirmation.asksPINTwice {
@@ -76,14 +97,18 @@ struct CommandConfirmationSheet: View {
             Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
                 guard let approval = try? confirmation.approve(typedCount: typedCount, pin: pin, pinAgain: pinAgain) else { return }
                 dismiss()
-                onConfirm(approval)
+                onConfirm(approval, offersNotifyUser && notifyUser)
             }
             .disabled(problem != nil)
         }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
-            focused = confirmation.asksPINTwice ? .pin : .count
+            if confirmation.asksPINTwice {
+                focused = .pin
+            } else if confirmation.typedCount != nil {
+                focused = .count
+            }
         }
     }
 }
@@ -94,5 +119,13 @@ struct CommandConfirmationSheet: View {
         confirmation: MDMCommand.Confirmation(.wipeComputer, plan: MDMCommand.wipeComputer.plan(for: macs, on: .jamfPro),
                                               on: .jamfPro, connectionName: "Lab Jamf",
                                               extra: [.noRecord: 2]),
-        onConfirm: { _ in })
+        onConfirm: { _, _ in })
+}
+
+#Preview("Restart a Mac") {
+    let mac = MDMCommand.Target(serial: "ZZDEMOM01XX", recordID: "1", kind: .computer, managementID: "M-1")
+    CommandConfirmationSheet(
+        confirmation: MDMCommand.Confirmation(.restartComputer, plan: MDMCommand.restartComputer.plan(for: [mac], on: .jamfPro),
+                                              on: .jamfPro, connectionName: "Lab Jamf"),
+        onConfirm: { _, _ in })
 }

@@ -23,7 +23,7 @@ The Jamf Pro URL is still required even though requests go to the gateway: devic
 
 ### Why environment scope
 
-Environment scope is required rather than tenant scope. The Jamf Pro passthrough accepts either, but Restart and Shut Down run on Jamf’s platform device actions, which accept only an environment ID. Environment scope is therefore a superset, and is what makes those two commands reachable.
+Environment scope is required rather than tenant scope. The Jamf Pro passthrough accepts either, but Restart and Shut Down of an iPhone or iPad run on Jamf’s platform device actions, which accept only an environment ID. Environment scope is therefore a superset, and is what makes those two commands reachable.
 
 Most Jamf Account instances already have an environment grouping their tenants, and you can create one if not.
 
@@ -49,7 +49,8 @@ Permissions are granted per capability on the integration, rather than per privi
 | MDM commands, except the two rows below | `device-actions:execute` |
 | Lock, Wipe and Remove MDM Profile | `destructive-device-actions:execute` |
 | Redeploy Jamf Framework | `device-actions:execute`, `computer-check-in:read` |
-| Restart and Shut Down | `devices:read` to resolve the device, plus the device actions above |
+| Restart and Shut Down (iPhone, iPad) | `devices:read` to resolve the device, plus the device actions above |
+| Restart and Shut Down Computer | `device-actions:execute`: sent through the Jamf Pro passthrough (`/pro/v2/mdm/commands`) with the Mac’s management ID, as on a direct connection |
 | FileVault recovery key | `disk-encryption-recovery-key:read` |
 | Recovery Lock password | `recovery-lock:read` |
 | Device lock PIN | `computer-device-lock-pin:read` |
@@ -70,7 +71,7 @@ The four secrets take four separate scopes, so granting one doesn’t grant the 
 | --- | --- |
 | Renew MDM Profile | Accepted by the gateway, but renews nothing: every device comes back under `udidsNotProcessed`, for computers and mobile devices alike, on an instance that renews them fine over a direct connection |
 
-Everything else works, including lookups, PreStages, sites, Lock, Clear Passcode, Wipe, Remove MDM Profile, Restart and Shut Down. Use a Jamf Pro connection when you need to renew an MDM profile.
+Everything else works, including lookups, PreStages, sites, Lock, Clear Passcode, Wipe, Remove MDM Profile, Restart and Shut Down (also for Macs). Use a Jamf Pro connection when you need to renew an MDM profile.
 
 FileVault state, mobile passcode state, software update state, managed local administrator accounts and the group lookup were each checked over both connections and returned identical results, so there is no difference in what Checkpoint can show.
 

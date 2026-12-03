@@ -327,8 +327,10 @@ struct DeviceDetailView: View {
             Text(errorMessage ?? "")
         }
         .sheet(item: $typed) { item in
-            CommandConfirmationSheet(confirmation: item.confirmation) { approval in
-                if case .command(let command) = item.action { execute(command, on: item.reports, approval: approval) }
+            CommandConfirmationSheet(confirmation: item.confirmation) { approval, notifyingUser in
+                if case .command(let command) = item.action {
+                    execute(command, on: item.reports, approval: approval, notifyingUser: notifyingUser)
+                }
             }
         }
         .confirmationDialog(
@@ -1513,7 +1515,7 @@ struct DeviceDetailView: View {
     /// The command's confirmation, from its button or the Device menu.
     private func requestCommand(_ command: MDMCommand) {
         guard let confirmation = model.commandConfirmation(command, reports: [report]) else { return }
-        if confirmation.needsTyping {
+        if confirmation.opensSheet {
             typed = TypedConfirmation(confirmation: confirmation, action: .command(command), reports: [report])
         } else {
             pending = .command(command)
@@ -1540,7 +1542,7 @@ struct DeviceDetailView: View {
             actions.commands = MDMCommand.commands(for: info.kind, product: product).map { command in
                 let unavailable = model.unavailabilityReason(for: command, reports: [report])
                     ?? command.inapplicabilityReason(for: info)
-                let opensSheet = model.commandConfirmation(command, reports: [report])?.needsTyping == true
+                let opensSheet = model.commandConfirmation(command, reports: [report])?.opensSheet == true
                 return DeviceMenuItem(id: command.rawValue, title: command.title(for: product) + (opensSheet ? "…" : ""),
                                       isDestructive: command.isDestructive,
                                       action: unavailable == nil ? { requestCommand(command) } : nil)
@@ -1556,7 +1558,7 @@ struct DeviceDetailView: View {
             let unavailable = model.unavailabilityReason(for: command, reports: [report])
                 ?? command.inapplicabilityReason(for: info)
             // An ellipsis when it opens a sheet to type into (the PIN).
-            let opensSheet = model.commandConfirmation(command, reports: [report])?.needsTyping == true
+            let opensSheet = model.commandConfirmation(command, reports: [report])?.opensSheet == true
             Button(command.title(for: model.product(for: report)) + (opensSheet ? "…" : ""),
                    role: command.isDestructive ? .destructive : nil) {
                 requestCommand(command)
@@ -1581,10 +1583,11 @@ struct DeviceDetailView: View {
     /// Sends to the devices the confirmation was asked for (`reports`, kept
     /// when it was shown), else to this device as it is now.
     private func execute(_ command: MDMCommand, on reports: [DeviceReport]? = nil,
-                         approval: MDMCommand.Confirmation.Approval?) {
+                         approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) {
         let asked = reports ?? [report]
-        run(successMessage: "\(command.title(for: model.product(for: report))): sent to \(report.serial) in \(model.product(for: report).label).") {
-            try await model.sendCommand(command, reports: asked, approval: approval)
+        let title = command.title(for: model.product(for: report)) + (notifyingUser ? " (asking the user)" : "")
+        run(successMessage: "\(title): sent to \(report.serial) in \(model.product(for: report).label).") {
+            try await model.sendCommand(command, reports: asked, approval: approval, notifyingUser: notifyingUser)
         }
     }
 

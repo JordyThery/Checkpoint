@@ -124,10 +124,11 @@ struct DeviceReport: Identifiable, Sendable {
 extension MDMCommand {
     /// Commands offered for a device kind, in the order they are shown.
     ///
-    /// Restart and Shut Down are mobile only on Jamf Pro for now: Jamf Pro
-    /// has the computer privileges ("Send Computer Restart Command", "Send
-    /// Computer Shut Down Command"), but JTKit sends these two commands to
-    /// mobile devices only; Macs get them once JTKit does.
+    /// Restart and Shut Down reach Macs on Jamf Pro too (JTKit 1.15.0:
+    /// Restart Computer and Shut Down Computer, "Send Computer Restart
+    /// Command" and "Send Computer Shut Down Command"). Restart Computer can
+    /// ask the Mac's user instead of restarting at once, a choice in its
+    /// confirmation sheet.
     ///
     /// Remove MDM Profile is kept clear of Renew MDM Profile, whose name
     /// reads alike though only one of them is destructive.
@@ -152,7 +153,8 @@ extension MDMCommand {
     static func commands(for kind: Checkpoint.DeviceKind, product: MDMProduct = .jamfPro) -> [MDMCommand] {
         switch (product, kind) {
         case (.jamfPro, .computer):
-            [.lockComputer, .renewProfile, .redeployFramework, .wipeComputer, .blankPush, .unmanage]
+            [.lockComputer, .restartComputer, .shutDownComputer, .renewProfile, .redeployFramework, .wipeComputer,
+             .blankPush, .unmanage]
         case (.jamfPro, .mobileDevice):
             [.updateInventory, .lockMobile, .clearPasscode, .restartMobile, .shutDownMobile, .wipeMobile, .unmanage, .blankPush, .renewProfile]
         case (.jamfSchool, .computer):
@@ -169,7 +171,7 @@ extension MDMCommand {
     /// Display order when a mixed selection is shown.
     static let allInDisplayOrder: [MDMCommand] = [
         .updateInventory, .lockComputer, .lockMobile, .clearPasscode,
-        .restartMobile, .shutDownMobile, .renewProfile, .redeployFramework, .blankPush,
+        .restartComputer, .restartMobile, .shutDownComputer, .shutDownMobile, .renewProfile, .redeployFramework, .blankPush,
         .unmanage, .wipeComputer, .wipeMobile,
     ]
 
@@ -200,8 +202,8 @@ extension MDMCommand {
         needsPIN(on: product.commandProduct)
     }
 
-    func message(for product: MDMProduct = .jamfPro) -> String {
-        consequence(on: product.commandProduct)
+    func message(for product: MDMProduct = .jamfPro, notifyingUser: Bool = false) -> String {
+        consequence(on: product.commandProduct, notifyingUser: notifyingUser)
     }
 
     /// The command's name on the product: Intune's own for Sync and Retire.
@@ -2606,14 +2608,19 @@ final class LookupModel {
     /// The confirmation for a command, by JTKit's rules: the connection named
     /// when it can't be undone, the number typed from two devices, a PIN
     /// twice, and why fewer devices than selected receive it.
-    func commandConfirmation(_ command: MDMCommand, reports: [DeviceReport]) -> MDMCommand.Confirmation? {
+    ///
+    /// - Parameter notifyingUser: Restart Computer asks the Mac's user
+    ///   instead of restarting at once; the message says so.
+    func commandConfirmation(_ command: MDMCommand, reports: [DeviceReport],
+                             notifyingUser: Bool = false) -> MDMCommand.Confirmation? {
         guard let planned = commandPlan(command, reports: reports) else { return nil }
         let product = planned.connection.product
         var confirmation = MDMCommand.Confirmation(
             command, plan: planned.plan, on: product.commandProduct,
             connectionName: planned.connection.displayName,
-            extra: planned.withoutRecord > 0 ? [.noRecord: planned.withoutRecord] : [:])
-        confirmation.message = command.message(for: product)
+            extra: planned.withoutRecord > 0 ? [.noRecord: planned.withoutRecord] : [:],
+            notifyingUser: notifyingUser)
+        confirmation.message = command.message(for: product, notifyingUser: confirmation.notifiesUser)
         confirmation.asksPINTwice = command.needsPIN(product: product)
         return confirmation
     }
@@ -2626,9 +2633,11 @@ final class LookupModel {
     /// - Parameter approval: the answered `commandConfirmation(_:reports:)`,
     ///   which carries the PIN. A command that can't be undone or takes a PIN
     ///   isn't sent without it.
+    /// - Parameter notifyingUser: Restart Computer only, as its confirmation
+    ///   was answered: the Mac's user is asked to restart. Off by default.
     @discardableResult
     func sendCommand(_ command: MDMCommand, reports: [DeviceReport],
-                     approval: MDMCommand.Confirmation.Approval?) async throws -> Int {
+                     approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) async throws -> Int {
         // The connection the records are on, not the one the toolbar shows:
         // actions follow the records.
         if let reason = mdmActionUnavailableReason(for: reports) {
@@ -2664,7 +2673,8 @@ final class LookupModel {
             } else if let intune {
                 result = try await intune.send(command, to: targets, approval: approval)
             } else if let jamf {
-                result = try await jamf.send(command, to: targets, approval: approval)
+                result = try await jamf.send(command, to: targets, approval: approval,
+                                             notifyingUser: notifyingUser && command.canNotifyUser)
             } else {
                 result = MDMCommand.Result(command: command.title, outcomes: [])
             }
