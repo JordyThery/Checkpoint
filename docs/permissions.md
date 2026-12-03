@@ -60,7 +60,7 @@ Create an API client under **Settings › API Roles and Clients**, and grant its
 
 | Feature | Privilege |
 | --- | --- |
-| Device lookup, including managed and supervised state, FileVault state, passcode state and software update state | Read Computers, Read Mobile Devices |
+| Device lookup, including managed and supervised state, FileVault state, passcode state, software update state, and Setup Assistant, Lockdown Mode and Return to Service state | Read Computers, Read Mobile Devices |
 | PreStage display and changes | Read/Update Computer PreStage Enrollments, Read/Update Mobile Device PreStage Enrollments |
 | PreStage filtering per ADE token, and findings across connections | Read Device Enrollment Program Instances |
 | Looking up a group | Read Smart Computer Groups, Read Static Computer Groups, Read Smart Mobile Device Groups, Read Static Mobile Device Groups |

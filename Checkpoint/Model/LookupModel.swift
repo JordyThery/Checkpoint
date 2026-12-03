@@ -72,7 +72,7 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
         case .unassignedWithRecords:
             "Unassigned in Apple, yet has an MDM record"
         case .waitingInSetup:
-            "Stuck in Setup Assistant: awaiting configuration"
+            "Waiting in Setup Assistant"
         case .unverified(let reason):
             reason
         }
@@ -2669,6 +2669,9 @@ final class LookupModel {
             throw ActionError(message: reason)
         }
         let targets = commandTargets(reports)
+        // The Action entry says whether Restart Computer asked the user or restarted at once.
+        let notifying = notifyingUser && command.canNotifyUser
+        let logTitle = command.title(for: product) + (notifying ? " (asking the user)" : "")
         guard targets.contains(where: { command.applies(to: DeviceKind($0.kind), product: product) }) else {
             throw ActionError(message: "\(command.title(for: product)) doesn’t apply to any of the selected devices.")
         }
@@ -2680,8 +2683,7 @@ final class LookupModel {
             } else if let intune {
                 result = try await intune.send(command, to: targets, approval: approval)
             } else if let jamf {
-                result = try await jamf.send(command, to: targets, approval: approval,
-                                             notifyingUser: notifyingUser && command.canNotifyUser)
+                result = try await jamf.send(command, to: targets, approval: approval, notifyingUser: notifying)
             } else {
                 result = MDMCommand.Result(command: command.title, outcomes: [])
             }
@@ -2692,18 +2694,18 @@ final class LookupModel {
                 MDMCommand.DeviceOutcome(target: target, outcome: command.applies(to: DeviceKind(target.kind), product: product)
                                          ? .skipped(.stopped) : .skipped(.notApplicable(target.kind)))
             }
-            log.recordCommand(command.title(for: product), outcomes: outcomes,
+            log.recordCommand(logTitle, outcomes: outcomes,
                               service: product.activityService.label, connection: connection.displayName)
             throw StoppedRun(sent: 0, notSent: outcomes.filter { $0.outcome == .skipped(.stopped) }.count)
         } catch {
             // With `failure` set, JTKit writes one "<title> failed — …" entry
             // and uses the outcomes only to list the devices.
-            log.recordCommand(command.title(for: product), outcomes: targets.map { .init(target: $0, outcome: .failed(describe(error))) },
+            log.recordCommand(logTitle, outcomes: targets.map { .init(target: $0, outcome: .failed(describe(error))) },
                               failure: describe(error),
                               service: product.activityService.label, connection: connection.displayName)
             throw error
         }
-        log.recordCommand(command.title(for: product), outcomes: result.outcomes, warning: result.warning,
+        log.recordCommand(logTitle, outcomes: result.outcomes, warning: result.warning,
                           service: product.activityService.label, connection: connection.displayName)
         // Stopped during a wait (JTKit 1.3.2): the devices sent to received it.
         // Said as "Stopped: n sent, m not sent", never as a failure, unless a

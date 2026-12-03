@@ -2,8 +2,8 @@
 
 ## 2.12.0 — 2026-12-03
 
-- Restart and Shut Down for Macs on Jamf Pro, directly and over the Platform API. Restart can instead ask the Mac’s user to restart (macOS 11.4 and later), an option in its confirmation that is off by default.
-- Jamf Pro’s Setup Assistant, Lockdown Mode and Return to Service states in the inspector, and columns and filters for the first two. A device that Apple and Jamf Pro agree on but that is still waiting in Setup Assistant is reported as stuck there. A state Jamf Pro doesn’t report reads as Unknown.
+- Restart and Shut Down for Macs on Jamf Pro, directly and over the Platform API. Restart can instead ask the Mac’s user to restart (macOS 11.4 and later), an option in its confirmation that is off by default; the activity log says which was sent.
+- Jamf Pro’s Setup Assistant, Lockdown Mode and Return to Service states in the inspector, and columns and filters for the first two. Across several connections, a device that Apple and Jamf Pro agree on but that is still waiting in Setup Assistant is a finding. A state Jamf Pro doesn’t report reads as Unknown in the inspector.
 - FileVault reads correctly on Macs whose user turned it on, when Jamf Pro’s boot volume state is missing or unknown.
 - The device history names Apple’s newer event categories and types, including access management, roles, identity providers, invitations and webhooks.
 - Requests to Jamf, Apple and Microsoft identify Checkpoint and its version in the form Jamf recommends.

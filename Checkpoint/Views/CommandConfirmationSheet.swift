@@ -58,7 +58,7 @@ struct CommandConfirmationSheet: View {
                     Section {
                         Toggle("Ask the user to restart", isOn: $notifyUser)
                     } footer: {
-                        Text("The user can restart when it suits them, or dismiss the request. Needs macOS 11.4 or later.")
+                        Text("Needs macOS 11.4 or later. A Mac on an earlier version may restart immediately.")
                     }
                 }
                 if confirmation.asksPINTwice {

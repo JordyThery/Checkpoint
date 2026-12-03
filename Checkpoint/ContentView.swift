@@ -791,7 +791,7 @@ struct ContentView: View {
     @TableColumnBuilder<DeviceReport, KeyPathComparator<DeviceReport>>
     private var setupStateColumns: some TableColumnContent<DeviceReport, KeyPathComparator<DeviceReport>> {
         if model.mdmCapabilities.contains(.setupState) {
-            TableColumn("Awaiting Configuration", value: \.awaitingConfigurationText) { (report: DeviceReport) in
+            TableColumn("Waiting in Setup Assistant", value: \.awaitingConfigurationText) { (report: DeviceReport) in
                 FetchText(state: report.mdm) { $0.awaitingConfiguration.map { $0 ? "Yes" : "No" } ?? "—" }
             }
             .customizationID("awaitingConfiguration")

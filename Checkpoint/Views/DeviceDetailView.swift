@@ -985,14 +985,14 @@ struct DeviceDetailView: View {
         }
         // Jamf Pro 11.32. Null from Jamf reads "Unknown", never No.
         if capabilities.contains(.setupState) {
-            LabeledContent("Awaiting Configuration") {
+            LabeledContent("Waiting in Setup Assistant") {
                 switch info.awaitingConfiguration {
-                case true?: StatusBadge("Yes, in Setup Assistant", style: .attention)
+                case true?: StatusBadge("Yes", style: .attention)
                 case false?: Text("No").foregroundStyle(.secondary)
                 case nil: Text("Unknown").foregroundStyle(.secondary)
                 }
             }
-            .help("Whether the device waits in Setup Assistant for Jamf Pro to finish its configuration.")
+            .help("Jamf Pro reports the device waiting in Setup Assistant for its configuration (awaiting configuration).")
         }
         if capabilities.contains(.lockdownMode) {
             LabeledContent("Lockdown Mode", value: info.lockdownModeEnabled.map { $0 ? "On" : "Off" } ?? "Unknown")

@@ -258,7 +258,7 @@ nonisolated struct DeviceFilters: Equatable {
             case .noPasscode: "No passcode set"
             case .notManaged: "No longer managed"
             case .notSupervised: "Not supervised"
-            case .awaitingConfiguration: "Stuck in Setup Assistant"
+            case .awaitingConfiguration: "Waiting in Setup Assistant"
             case .lockdownMode: "Lockdown Mode on"
             case .notADEEnrolled: "Not enrolled through ADE"
             case .unassignedWithRecord: "Has a record, unassigned in Apple"

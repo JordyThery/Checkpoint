@@ -67,6 +67,16 @@ struct ComputerPowerTests {
         #expect(body(request) == dictionary(expected))
     }
 
+    @Test("The Action entry says whether the user was asked")
+    func logged() async throws {
+        let harness = CommandHarness()
+        try await harness.model.sendCommand(.restartComputer, reports: [Devices.mac()], approval: nil, notifyingUser: true)
+        try await harness.model.sendCommand(.restartComputer, reports: [Devices.mac()], approval: nil)
+        let summaries = harness.actions.map(\.detail)
+        #expect(summaries.contains { $0.contains("Restart Computer (asking the user)") })
+        #expect(summaries.contains { $0.contains("Restart Computer") && !$0.contains("asking") })
+    }
+
     @Test("Shut Down: SHUT_DOWN_DEVICE, never with notifyUser")
     func shutDown() async throws {
         let harness = CommandHarness()
@@ -223,7 +233,7 @@ struct SetupStateTests {
 
 // MARK: - The Setup Assistant finding
 
-@Suite("Finding: stuck in Setup Assistant")
+@Suite("Finding: waiting in Setup Assistant")
 @MainActor
 struct SetupAssistantFindingTests {
 
@@ -245,7 +255,8 @@ struct SetupAssistantFindingTests {
         let resolved = LookupModel.resolve([record("1", awaiting: true)], abm: try apple(), expectedID: connectionA, name: { _ in "Jamf A" })
         #expect(resolved.verdict == .waitingInSetup)
         #expect(resolved.verdict?.isFinding == true)
-        #expect(resolved.verdict?.summary == "Stuck in Setup Assistant: awaiting configuration")
+        #expect(resolved.verdict?.summary == "Waiting in Setup Assistant")
+        #expect(DeviceFilters.Issue.awaitingConfiguration.label() == resolved.verdict?.summary)
         #expect(resolved.others.isEmpty)
     }
 
