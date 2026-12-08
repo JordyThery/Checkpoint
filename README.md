@@ -56,7 +56,7 @@ An Intune tenant, showing compliance and a single sync time in place of Jamf’s
 ## Requirements
 
 - macOS 15 or later
-- An Apple Business API account per organization, with the **Device Enrollment Manager** role or higher; Apple School Manager asks for no role
+- An Apple Business API account per organization, with the **Device Enrollment Manager** role or higher (API accounts carried over from Apple Business Manager or Apple Business Essentials have the custom role **Device API Manager**, whose permissions can be edited in Apple Business); Apple School Manager asks for no role
 - One of: a Jamf Pro server, connected by API client, username and password, or the Platform API gateway; a Jamf School instance, connected by Network ID and API key; or a Microsoft Intune tenant, connected by a Microsoft Entra ID app registration
 - Jamf Pro 11.30+ for the Last Contact attribute
 
@@ -90,7 +90,7 @@ Checkpoint reads and changes devices only with the permissions you grant it. The
 
 | Permission | Needed for | Endpoint |
 |---|---|---|
-| API account with the Device Enrollment Manager role or higher (Apple Business) | **Required.** Test Connection, looking devices up with their device management service, Activation Lock, AppleCare coverage, device history and Apple Device Management state; assigning, unassigning, releasing and migrating devices | `GET v1/orgDevices`, `POST v1/orgDeviceActivities` |
+| API account with the Device Enrollment Manager role or higher (Apple Business; API accounts carried over from Apple Business Manager or Apple Business Essentials have the custom role Device API Manager, whose permissions can be edited in Apple Business) | **Required.** Test Connection, looking devices up with their device management service, Activation Lock, AppleCare coverage, device history and Apple Device Management state; assigning, unassigning, releasing and migrating devices | `GET v1/orgDevices`, `POST v1/orgDeviceActivities` |
 | API account, which asks for no role (Apple School Manager) | **Required.** The same in Apple School Manager, without device history, Apple Device Management and releasing devices | `GET v1/orgDevices`, `POST v1/orgDeviceActivities` |
 
 ### Jamf Pro

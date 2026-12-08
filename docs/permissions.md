@@ -12,7 +12,7 @@ For what each feature actually does, see [Features](features.md).
 
 The two are the same API behind different hosts, so most of the setup is identical. In either service, select your name at the bottom of the sidebar, then **Preferences › API › Get Started**. Name the account, create it, and choose **Generate Private Key**: the `.pem` file downloads once and can’t be downloaded again.
 
-They differ in one respect. **Apple Business** asks for a role — set it to **Device Enrollment Manager** or higher, otherwise the account can’t manage device assignments. **Apple School Manager** asks for no role at all; creating the account is enough, and only an Administrator or Site Manager can create one.
+They differ in one respect. **Apple Business** asks for a role — set it to **Device Enrollment Manager** or higher, otherwise the account can’t manage device assignments. API accounts carried over from Apple Business Manager or Apple Business Essentials have the custom role **Device API Manager**, whose permissions can be edited in Apple Business. **Apple School Manager** asks for no role at all; creating the account is enough, and only an Administrator or Site Manager can create one.
 
 Choose the service when adding the organization in Checkpoint: it selects the host and the OAuth scope. Credentials for one won’t work against the other — the token request is refused with `invalid_scope`.
 
