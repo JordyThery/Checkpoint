@@ -115,7 +115,11 @@ final class DemoSmokeUITests: JTKitUITestCase {
 
     func test6ActivityLog() {
         lookUpSampleSerials(allConnections: false)
-        checkActivityLog()
+        // The demo Apple servers answer inside the app under Apple's own
+        // hosts (JTKit's demo network), as Intune's do under Microsoft's. The
+        // lookup ends with Apple's built-in device list, so the newest row can
+        // be an Apple request.
+        checkActivityLog(alsoAllowedHosts: ["account.apple.com", "api-business.apple.com", "api-school.apple.com"])
     }
 
     func test7DemoTitles() {
@@ -350,7 +354,9 @@ final class DemoSmokeUITests: JTKitUITestCase {
         tap(enable)
         let sheet = app.sheets.firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Enable Lost Mode opened no sheet")
-        type("Found? Call Contoso IT.", into: sheet.textFields["Message"].firstMatch)
+        // the field's title is a separate label: find it by its placeholder
+        type("Found? Call Contoso IT.",
+             into: sheet.textFields.matching(NSPredicate(format: "placeholderValue == 'Shown on the lock screen'")).firstMatch)
         tap(sheetButton("Enable Lost Mode"))
         XCTAssertTrue(anyContaining("Enable Lost Mode: 1 acknowledged").waitForExistence(timeout: 60),
                       "Enable Lost Mode wasn't acknowledged")
