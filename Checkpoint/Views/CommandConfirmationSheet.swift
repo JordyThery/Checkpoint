@@ -101,7 +101,7 @@ struct CommandConfirmationSheet: View {
                                   axis: .vertical)
                             .lineLimit(1...3)
                             .focused($focused, equals: .message)
-                        TextField("Phone Number", text: $phoneNumber, prompt: Text(messageRequired ? "Shown on the lock screen" : "Optional"))
+                        TextField("Phone Number", text: $phoneNumber, prompt: Text(messageRequired ? "A number to call" : "Optional"))
                             .textContentType(.telephoneNumber)
                         if takesFootnote {
                             TextField("Footnote", text: $footnote, prompt: Text("Optional"))

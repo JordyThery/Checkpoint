@@ -1732,9 +1732,11 @@ struct DeviceDetailView: View {
             LabeledContent("Last Command") {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(record.title)
-                    Text(record.line(for: report.serial) ?? "")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if let line = record.line(for: report.serial) {
+                        Text(line)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .accessibilityElement(children: .combine)
