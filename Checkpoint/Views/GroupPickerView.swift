@@ -54,7 +54,8 @@ struct GroupPickerView: View {
         .onChange(of: errorMessage) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
         }
-        .frame(width: 460, height: 420)
+        // opens at this size and can be dragged larger for long lists and names
+        .frame(minWidth: 460, idealWidth: 460, minHeight: 420, idealHeight: 420)
         .task { await load() }
     }
 

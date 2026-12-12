@@ -87,6 +87,10 @@ struct DeviceMenuItem: Identifiable {
 struct DeviceActions {
     var apple: [DeviceMenuItem] = []
     var commands: [DeviceMenuItem] = []
+    /// The sections' headings, as the inspector names them ("Apple Business",
+    /// "Device Commands"), so menu and inspector say the same.
+    var appleTitle = "Apple"
+    var commandsTitle = "MDM Commands"
 
     /// The same items, all dimmed: while an action runs, or while a lookup
     /// or a refresh is still changing the rows they act on.
@@ -94,7 +98,7 @@ struct DeviceActions {
         func off(_ items: [DeviceMenuItem]) -> [DeviceMenuItem] {
             items.map { DeviceMenuItem(id: $0.id, title: $0.title, isDestructive: $0.isDestructive, action: nil) }
         }
-        return DeviceActions(apple: off(apple), commands: off(commands))
+        return DeviceActions(apple: off(apple), commands: off(commands), appleTitle: appleTitle, commandsTitle: commandsTitle)
     }
 }
 
@@ -125,10 +129,10 @@ struct DeviceCommands: Commands {
             Divider()
             if let actions, !actions.apple.isEmpty || !actions.commands.isEmpty {
                 if !actions.apple.isEmpty {
-                    Section("Apple") { items(actions.apple) }
+                    Section(actions.appleTitle) { items(actions.apple) }
                 }
                 if !actions.commands.isEmpty {
-                    Section("MDM Commands") { items(actions.commands) }
+                    Section(actions.commandsTitle) { items(actions.commands) }
                 }
             } else if let inspector, inspector.hasSelection, !inspector.isShown {
                 // the actions come from the inspector, which is hidden

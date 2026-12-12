@@ -97,6 +97,9 @@ struct UnconfirmedCommand: LocalizedError {
 struct CommandReport {
     let sent: Int
     let message: String?
+    /// A device hasn't answered yet (or Apple's status word is unknown):
+    /// sent, not finished. Shown as such, never as a success.
+    var incomplete = false
 }
 
 extension LookupModel {
@@ -299,7 +302,9 @@ extension LookupModel {
         let service = org.kind.activityService.label
         let result: MDMCommand.Result
         do {
-            result = try await abm.sendCommand(command, to: targets, approval: approval)
+            result = try await withAppleCommandStop(title) {
+                try await abm.sendCommand(command, to: targets, approval: approval)
+            }
         } catch where Stopping.isStop(error) {
             let outcomes = targets.map { MDMCommand.DeviceOutcome(target: $0, outcome: .skipped(.stopped)) }
             log.recordCommand(title, outcomes: outcomes, service: service, connection: org.displayName)
@@ -313,6 +318,78 @@ extension LookupModel {
                           service: service, connection: org.displayName)
         keep(AppleCommandRecord(title: title, orgID: org.id, result: result), for: reports)
         return try Self.appleCommandReport(title, result)
+    }
+
+    /// Runs the send (and its status watch) so the status bar can say what
+    /// is going on and Stop it. Stop cancels it: JTKit then keeps what was
+    /// sent as sent (a group on its way is "may have been sent", one waiting
+    /// for Apple's limit isn't sent, a stopped watch leaves the devices sent).
+    func withAppleCommandStop(_ title: String,
+                              _ operation: @escaping @Sendable () async throws -> MDMCommand.Result) async throws -> MDMCommand.Result {
+        let task = Task { try await operation() }
+        appleCommandProgress = "\(title): sending through Apple Business and reading the devices’ answers…"
+        appleCommandStop = { task.cancel() }
+        defer {
+            appleCommandProgress = nil
+            appleCommandStop = nil
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Stop's help, in the status bar and the inspector.
+    nonisolated static let appleCommandStopHelp =
+        "Stop waiting for Apple Business. A command already sent stays sent; use Check Again later to read its status."
+
+    /// Stop in the status bar while a command goes through Apple Business.
+    func stopAppleCommand() {
+        appleCommandStop?()
+    }
+
+    /// The last command through Apple Business that every one of these
+    /// devices shares (the same executions), for the bulk inspector's
+    /// Check Again; nil when they differ or one has none.
+    func sharedAppleCommand(for reports: [DeviceReport]) -> AppleCommandRecord? {
+        let records = reports.map { lastAppleCommand(for: $0) }
+        guard let first = records.first ?? nil, !first.result.executions.isEmpty else { return nil }
+        let executions = first.result.executions.map(\.id)
+        return records.allSatisfy { $0?.result.executions.map(\.id) == executions } ? first : nil
+    }
+
+    /// Check Again for several devices that share their last command: one
+    /// status read per execution, nothing sent.
+    func checkAppleCommandAgain(for reports: [DeviceReport]) async throws -> CommandReport {
+        guard reports.count > 1 else {
+            guard let report = reports.first else { throw ActionError(message: "No device is selected.") }
+            return try await checkAppleCommandAgainReport(for: report)
+        }
+        guard sharedAppleCommand(for: reports) != nil, let report = reports.first else {
+            throw ActionError(message: "These devices didn’t get the same command. Select one device to check its command.")
+        }
+        let single = try await checkAppleCommandAgainReport(for: report)
+        guard let record = lastAppleCommand(for: report) else { return single }
+        let summary = record.result.statusSummary.map { "\(record.title): \($0)" } ?? "\(record.title): checked."
+        return CommandReport(sent: single.sent, message: summary, incomplete: Self.isIncomplete(record.result))
+    }
+
+    /// Check Again with how it went, for the outcome row.
+    func checkAppleCommandAgainReport(for report: DeviceReport) async throws -> CommandReport {
+        let message = try await checkAppleCommandAgain(for: report)
+        let incomplete = lastAppleCommand(for: report).map { Self.isIncomplete($0.result) } ?? false
+        return CommandReport(sent: 0, message: message, incomplete: incomplete)
+    }
+
+    /// A device hasn't answered, or answered with a word Checkpoint doesn't know.
+    nonisolated static func isIncomplete(_ result: MDMCommand.Result) -> Bool {
+        result.outcomes.contains { item in
+            switch item.outcome {
+            case .waitingForDevice, .reported: true
+            default: false
+            }
+        }
     }
 
     /// Reads the status of this device's last command once more; nothing is
@@ -389,6 +466,7 @@ extension LookupModel {
                              detail: lines.isEmpty ? nil : lines.joined(separator: "\n"))
         }
         return CommandReport(sent: result.sent.count,
-                             message: lines.isEmpty ? "\(title): sent." : lines.joined(separator: "\n"))
+                             message: lines.isEmpty ? "\(title): sent." : lines.joined(separator: "\n"),
+                             incomplete: isIncomplete(result))
     }
 }

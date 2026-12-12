@@ -557,3 +557,108 @@ struct AppleCommandReviewTests {
         #expect(check.serials == ["TESTMAC0001"])
     }
 }
+
+// MARK: - Apple HIG Review (2.13.0)
+
+@Suite("Apple HIG Review 2.13: outcomes, Stop, Check Again, Try Again")
+@MainActor
+struct AppleCommandHIGTests {
+
+    @Test("A device that hasn't answered is incomplete, never shown as done; acknowledged is done")
+    func waitingIsIncomplete() async throws {
+        let pending = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", "Pending", nil)]) }))
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let waiting = try await pending.model.runCommand(.wipeComputer, reports: [mac], approval: pending.approve(.wipeComputer, [mac]))
+        #expect(waiting.incomplete)
+        let done = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", "Acknowledged", nil)]) }))
+        let acknowledged = try await done.model.runCommand(.lockComputer, reports: [mac], approval: done.approve(.lockComputer, [mac]))
+        #expect(!acknowledged.incomplete)
+    }
+
+    @Test("The status bar's outcome keeps “incomplete” for its inspector")
+    func outcomeKeepsIncomplete() {
+        let model = LookupModel(settings: Fixture().settings(), log: ActivityLog(), session: appleCommandServer().session, underTest: .off)
+        model.report("Stopped: 1 sent, 0 not sent.", incomplete: true, for: ["TESTMAC0001"])
+        #expect(model.outcome(for: ["TESTMAC0001"])?.incomplete == true)
+        #expect(model.outcome(for: ["TESTMAC0001"])?.failed == false)
+    }
+
+    @Test("Stop while the status is read: the status bar offers it, and the command stays sent")
+    func stopFromStatusBar() async throws {
+        let server = appleCommandServer()
+        let virtual = VirtualClock().clock
+        // the status watch waits until Stop
+        let rig = AppleCommandRig(server, clock: ABMClock(now: virtual.now, sleep: { _ in
+            try await Task.sleep(for: .seconds(600))
+        }))
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let approval = try rig.approve(.lockComputer, [mac])
+        let model = rig.model
+        let send = Task { try await model.runCommand(.lockComputer, reports: [mac], approval: approval) }
+        for _ in 0..<400 where !(model.appleCommandProgress != nil && rig.sends.count == 1) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.appleCommandProgress?.hasPrefix("Lock Computer:") == true)
+        model.stopAppleCommand()
+        do {
+            _ = try await send.value
+            Issue.record("Expected a stop")
+        } catch {
+            #expect(Stopping.isStop(error))
+            #expect(describe(error).hasPrefix("Stopped: 1 sent, 0 not sent."))
+        }
+        #expect(model.appleCommandProgress == nil)
+        #expect(rig.sends.count == 1)
+        #expect(rig.actions.last?.isFailure == false)
+    }
+
+    @Test("Check Again for several devices that got the same command; not when their commands differ")
+    func bulkCheckAgain() async throws {
+        let rig = AppleCommandRig(appleCommandServer(send: { request in
+            request.bodyString.contains("PLAY_LOST_MODE_SOUND") ? created("EXEC2") : created("EXEC1", accepted: 2)
+        }, read: { request in
+            request.path.hasSuffix("EXEC1")
+                ? status([("TESTPAD0001", "Acknowledged", nil), ("TESTPAD0002", "Pending", nil)], id: "EXEC1")
+                : status([("TESTPAD0002", "Acknowledged", nil)], id: "EXEC2")
+        }))
+        let a = try AppleCommandRig.managed("TESTPAD0001", family: "iPad")
+        let b = try AppleCommandRig.managed("TESTPAD0002", family: "iPad")
+        _ = await rig.send(.clearPasscode, [a, b])
+        #expect(rig.model.sharedAppleCommand(for: [a, b]) != nil)
+        let reads = rig.server.requests.count
+        let again = try await rig.model.checkAppleCommandAgain(for: [a, b])
+        #expect(again.message == "Clear Passcode: 1 acknowledged, 1 waiting for the device.")
+        #expect(again.incomplete)
+        #expect(rig.sends.count == 1, "Check Again sends nothing")
+        #expect(rig.server.requests.count > reads)
+        _ = await rig.send(.playLostModeSound, [b])
+        #expect(rig.model.sharedAppleCommand(for: [a, b]) == nil)
+        await #expect(throws: (any Error).self) { try await rig.model.checkAppleCommandAgain(for: [a, b]) }
+    }
+
+    @Test("Activation Lock: “Reading…” while read; Try Again reads the failed devices again")
+    func activationLockTryAgain() async throws {
+        let model = LookupModel(settings: Fixture().settings(), log: ActivityLog(), session: appleCommandServer().session, underTest: .off)
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let check = model.activationLockCheck(for: [mac])
+        #expect(check.state(of: "TESTMAC0001").label == "Reading…")
+        await check.read { _ in throw LookupModel.ActionError(message: "Apple didn’t answer.") }
+        #expect(check.state(of: "TESTMAC0001").label == "Unknown")
+        #expect(check.failedReads == ["TESTMAC0001"])
+        check.retryFailed()
+        #expect(check.state(of: "TESTMAC0001") == .reading)
+        #expect(check.failedReads.isEmpty)
+        await check.read { _ in ABM.ActivationLock(isLocked: false) }
+        #expect(check.state(of: "TESTMAC0001") == .disabled)
+    }
+
+    @Test("The Device menu's sections are named as the inspector's, also dimmed")
+    func menuTitles() {
+        var actions = DeviceActions()
+        actions.appleTitle = "Apple Business"
+        actions.commandsTitle = "Device Commands"
+        #expect(actions.dimmed.appleTitle == "Apple Business")
+        #expect(actions.dimmed.commandsTitle == "Device Commands")
+        #expect(DeviceActions().commandsTitle == "MDM Commands")
+    }
+}

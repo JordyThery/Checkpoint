@@ -125,7 +125,9 @@ struct ActivationLockTests {
         #expect(check.state(of: "OUTSIDEMAC1") == .unknown(ActivationLockState.notInOrganization))
         #expect(check.state(of: "RELEASED001") == .unknown(ActivationLockState.released))
         #expect(check.state(of: "FAILEDMAC01") == .unknown(ActivationLockState.lookupFailed))
-        for serial in check.serials {
+        // “Reading…” while Apple is asked, Unknown when settled: never Disabled
+        #expect(check.state(of: "LOCKEDMAC01").label == "Reading…")
+        for serial in check.serials where serial != "LOCKEDMAC01" {
             #expect(check.state(of: serial).label == "Unknown", "\(serial) is never Disabled before Apple says so")
         }
         #expect(check.warning == nil)
@@ -175,7 +177,8 @@ struct ActivationLockTests {
         }
         #expect(check.state(of: "LOCKEDMAC01") == .reading)
         #expect(check.state(of: "FREEMAC0001") == .reading)
-        #expect(check.state(of: "FREEMAC0001").label == "Unknown")
+        // still being read: “Reading…”, never Disabled
+        #expect(check.state(of: "FREEMAC0001").label == "Reading…")
     }
 
     @Test("A status read in the last few minutes is shown again without a read; an older one isn't")

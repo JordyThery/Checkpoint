@@ -331,7 +331,7 @@ final class DemoSmokeUITests: JTKitUITestCase {
         tap(sheetButton("Lock Computer"))
         XCTAssertTrue(anyContaining("Lock Computer: 1 acknowledged").waitForExistence(timeout: 60),
                       "The status bar doesn't show Apple's status")
-        XCTAssertTrue(any("Check Again").waitForExistence(timeout: 20), "The inspector doesn't keep the last command")
+        XCTAssertTrue(any("Check Lock Computer Again").waitForExistence(timeout: 20), "The inspector doesn’t keep the last command")
     }
 
     /// Disable Lost Mode on the demo iPhone (in Lost Mode), then Enable it

@@ -25,6 +25,8 @@ struct DeviceDetailView: View {
     /// Jamf School location, that product's equivalent of a site.
     @State private var locationSelection: String?
     @State private var isWorking = false
+    /// Raised by a failed read's Try Again: the inspector's reads run again.
+    @State private var readAttempt = 0
     @State private var errorMessage: String?
     @State private var pending: PendingAction?
     /// A confirmation with something to type (the PIN, twice).
@@ -289,11 +291,7 @@ struct DeviceDetailView: View {
         .formStyle(.grouped)
         .disabled(isWorking)
         .overlay {
-            if isWorking {
-                ProgressView().accessibilityLabel("In progress")
-                    .padding()
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-            }
+            if isWorking { WorkingOverlay() }
         }
         .onAppear(perform: syncSelections)
         // The Device menu offers the same actions.
@@ -301,7 +299,7 @@ struct DeviceDetailView: View {
         // Keyed on resolution as well as the serial: a row selected while its
         // lookup is still running resolves without changing serial, and the
         // fetch must re-run once there is a record to fetch detail for.
-        .task(id: "\(report.serial)|\(report.abm.value != nil)|\(report.mdm.value?.recordID ?? "")") {
+        .task(id: "\(report.serial)|\(report.abm.value != nil)|\(report.mdm.value?.recordID ?? "")|\(readAttempt)") {
             await loadDeviceDetail()
         }
         // Kept out of loadDeviceDetail: it is server-wide, cached for the
@@ -325,7 +323,7 @@ struct DeviceDetailView: View {
         }
         // Canceled with the view, so a page still loading never lands on
         // another device's inspector.
-        .task(id: historyExpanded) {
+        .task(id: "\(historyExpanded)|\(readAttempt)") {
             if historyExpanded, !historyLoaded { await loadHistory() }
         }
         .sheet(isPresented: $showingFullHistory) { fullHistorySheet }
@@ -687,7 +685,10 @@ struct DeviceDetailView: View {
 
     /// A failed Apple read in place of its value: "Couldn’t load" and
     /// Apple's message, selectable so the Error ID can be copied.
-    private func readFailure(_ message: String, alignment: HorizontalAlignment = .trailing) -> some View {
+    /// - Parameter retry: offers Try Again, which runs the inspector's reads
+    ///   again; false for a failure the lookup reported (Look Up Failed
+    ///   Again reads that).
+    private func readFailure(_ message: String, alignment: HorizontalAlignment = .trailing, retry: Bool = true) -> some View {
         VStack(alignment: alignment, spacing: 2) {
             WarningLabel("Couldn’t load")
             Text(message)
@@ -695,6 +696,13 @@ struct DeviceDetailView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
                 .textSelection(.enabled)
+            if retry {
+                Button("Try Again") { readAttempt += 1 }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .disabled(isWorking || model.isLoading)
+                    .help("Read this device’s details from the server again")
+            }
         }
     }
 
@@ -1432,7 +1440,7 @@ struct DeviceDetailView: View {
         }
         if capabilities.contains(.prestageScope), let error = info.prestageReadError {
             // unknown, so no picker that would read "None"
-            LabeledContent("PreStage") { readFailure(error) }
+            LabeledContent("PreStage") { readFailure(error, retry: false) }
         } else if capabilities.contains(.prestageScope) {
             Picker("PreStage", selection: $prestageSelection) {
                 Text("None").tag(String?.none)
@@ -1665,6 +1673,8 @@ struct DeviceDetailView: View {
     /// same confirmations, dimmed when the button is.
     private var deviceMenu: DeviceActions {
         var actions = DeviceActions()
+        actions.appleTitle = appleSectionTitle
+        actions.commandsTitle = model.isAppleManagedSelection([report]) ? "Device Commands" : "MDM Commands"
         if let info = report.abm.value, !info.isReleased {
             let releaseUnavailable = model.releaseUnavailabilityReason(for: [report])
             actions.apple = [
@@ -1742,11 +1752,12 @@ struct DeviceDetailView: View {
             .accessibilityElement(children: .combine)
             Button("Check Again") {
                 run(failure: "Couldn’t Check the Command") {
-                    let message = try await model.checkAppleCommandAgain(for: report)
-                    model.report(message, for: [report.serial])
+                    let outcome = try await model.checkAppleCommandAgainReport(for: report)
+                    model.report(outcome.message ?? "", incomplete: outcome.incomplete, for: [report.serial])
                 }
             }
             .help("Reads the command’s status from Apple Business once more. Nothing is sent to the device.")
+            .accessibilityLabel("Check \(record.title) Again")
         }
     }
 
@@ -1762,7 +1773,7 @@ struct DeviceDetailView: View {
         run(failure: "Couldn’t Send \(command.title(on: product))") {
             let outcome = try await model.runCommand(command, reports: asked, approval: approval, notifyingUser: notifyingUser)
             // Apple Business says what each device answered; the others "sent to"
-            model.report(outcome.message ?? "\(title): sent to \(serial) in \(place).", for: [serial])
+            model.report(outcome.message ?? "\(title): sent to \(serial) in \(place).", incomplete: outcome.incomplete, for: [serial])
         }
     }
 
@@ -1797,8 +1808,9 @@ struct DeviceDetailView: View {
                 // In the window's status bar, not a pop-up to dismiss.
                 if let successMessage { model.report(successMessage, for: [report.serial]) }
             } catch where Stopping.isStop(error) {
-                // Stopped by the user: said in the status bar, not as a failure.
-                model.report(describe(error), for: [report.serial])
+                // Stopped by the user: said in the status bar, not as a failure
+                // and not as done.
+                model.report(describe(error), incomplete: true, for: [report.serial])
             } catch {
                 if let unconfirmed = error as? UnconfirmedCommand { failureTitle = unconfirmed.title }
                 errorMessage = describe(error)

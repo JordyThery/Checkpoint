@@ -535,6 +535,10 @@ final class LookupModel {
     /// Raised after a command through Apple Business, so the inspector reads
     /// the device's detail again.
     var appleDetailRevision = 0
+    /// While a command goes through Apple Business and its status is read:
+    /// what the status bar says, with Stop (`stopAppleCommand`).
+    var appleCommandProgress: String?
+    @ObservationIgnored var appleCommandStop: (() -> Void)?
     /// Connections edited (or their key changed) since the rows were looked
     /// up: a command through Apple Business for those rows is refused until
     /// they are looked up again. Emptied by each lookup.
@@ -1096,6 +1100,9 @@ final class LookupModel {
         let text: String
         /// An action that failed: shown with a warning symbol (its alert shows too).
         var failed = false
+        /// Not finished, not failed: a device hasn't answered yet, or a run
+        /// was stopped. Never shown as a success.
+        var incomplete = false
         /// The serials of the inspector selection the action started from;
         /// nil for anything else (a lookup's count). That inspector shows it
         /// too while the same devices are selected.
@@ -1106,8 +1113,8 @@ final class LookupModel {
 
     /// - Parameter serials: the selection the action started from, so its
     ///   inspector can show the outcome too.
-    func report(_ message: String, failed: Bool = false, for serials: [String]? = nil) {
-        statusMessage = StatusMessage(text: message, failed: failed, origin: serials.map(Set.init))
+    func report(_ message: String, failed: Bool = false, incomplete: Bool = false, for serials: [String]? = nil) {
+        statusMessage = StatusMessage(text: message, failed: failed, incomplete: incomplete, origin: serials.map(Set.init))
     }
 
     /// The last outcome, when it came from an action on exactly these devices.

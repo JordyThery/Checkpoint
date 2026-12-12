@@ -11,6 +11,17 @@ struct ActionOutcomeRow: View {
         if outcome.failed {
             WarningLabel(outcome.text)
                 .textSelection(.enabled)
+        } else if outcome.incomplete {
+            // sent but not finished (a device hasn't answered), or stopped:
+            // never the success checkmark
+            Label {
+                Text(outcome.text)
+                    .textSelection(.enabled)
+            } icon: {
+                Image(systemName: "clock")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
         } else {
             Label {
                 Text(outcome.text)
@@ -24,10 +35,35 @@ struct ActionOutcomeRow: View {
     }
 }
 
+/// Over an inspector while its action runs. For a command through Apple
+/// Business it says what is going on and offers Stop, like the status bar.
+struct WorkingOverlay: View {
+    @Environment(LookupModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let progress = model.appleCommandProgress {
+                ProgressView().accessibilityHidden(true)
+                Text(progress)
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+                Button("Stop") { model.stopAppleCommand() }
+                    .help(LookupModel.appleCommandStopHelp)
+            } else {
+                ProgressView().accessibilityLabel("In progress")
+            }
+        }
+        .padding()
+        .frame(maxWidth: 280)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 #Preview {
     Form {
         Section { ActionOutcomeRow(outcome: .init(text: "Send Blank Push: sent to ZZDEMOM01QW in Jamf Pro.")) }
         Section { ActionOutcomeRow(outcome: .init(text: "Jamf Pro refused the request.", failed: true)) }
+        Section { ActionOutcomeRow(outcome: .init(text: "Wipe Device: 1 waiting for the device.", incomplete: true)) }
     }
     .formStyle(.grouped)
 }

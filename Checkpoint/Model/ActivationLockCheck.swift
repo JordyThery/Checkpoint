@@ -7,26 +7,30 @@ import Observation
 /// read is Unknown, never Disabled: a wrong "Disabled" would hide that the
 /// device stays locked after the wipe.
 nonisolated enum ActivationLockState: Hashable, Sendable {
-    /// Not read yet; shown as Unknown while it is read.
+    /// Not read yet: “Reading…” while it is read, never a final answer.
     case reading
     case enabled(ABMActivationLock)
     case disabled
     /// Apple wasn't asked or didn't say, with the reason.
     case unknown(String)
 
-    /// The word in the row, the inspector's words: Enabled, Disabled, Unknown.
+    /// The word in the row, the inspector's words: Enabled, Disabled,
+    /// Unknown, and “Reading…” while Apple is asked. Never Disabled
+    /// before Apple says so.
     var label: String {
         switch self {
         case .enabled: "Enabled"
         case .disabled: "Disabled"
-        case .reading, .unknown: "Unknown"
+        case .reading: "Reading…"
+        case .unknown: "Unknown"
         }
     }
 
     /// Why it is unknown, or the kind of lock; nil for Disabled.
     var detail: String? {
         switch self {
-        case .reading: "Reading from Apple…"
+        // the row says “Reading…” already
+        case .reading: nil
         case .enabled(let lock): lock.detail
         case .disabled: nil
         case .unknown(let reason): reason
@@ -55,6 +59,9 @@ final class ActivationLockCheck {
     /// The devices, in the confirmation's order.
     let serials: [String]
     private(set) var states: [String: ActivationLockState] = [:]
+    /// The devices whose read failed (Unknown with the error): Try Again
+    /// reads them once more.
+    private(set) var failedReads: Set<String> = []
     private let reports: [DeviceReport]
 
     init(reports: [DeviceReport], cached: (DeviceReport) -> ABMActivationLock?? = { _ in nil }) {
@@ -121,8 +128,16 @@ final class ActivationLockCheck {
             } catch {
                 if Task.isCancelled || error is CancellationError { return }
                 states[report.serial] = .unknown(describe(error))
+                failedReads.insert(report.serial)
             }
         }
+    }
+
+    /// Try Again: the devices whose read failed are read again (by the
+    /// next `read`); everything else keeps its state.
+    func retryFailed() {
+        for serial in failedReads { states[serial] = .reading }
+        failedReads = []
     }
 }
 

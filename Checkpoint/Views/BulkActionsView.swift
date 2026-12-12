@@ -348,6 +348,8 @@ struct BulkActionsView: View {
     /// titles and confirmations, dimmed when the button is.
     private var deviceMenu: DeviceActions {
         var actions = DeviceActions()
+        actions.appleTitle = model.appleScopeLabel
+        actions.commandsTitle = commandsTitle
         if abmCount > 0 {
             let releaseUnavailable = model.releaseUnavailabilityReason(for: reports)
             let releaseFrom = model.appleActionOrg(for: reports)?.displayName ?? model.appleScopeLabel
@@ -437,7 +439,10 @@ struct BulkActionsView: View {
                     }
                 }
             }
-            Section(model.isAppleManagedSelection(reports) ? "Device Commands" : "MDM Commands") { commandsSection }
+            // only when one of the commands reaches a selected device
+            if MDMCommand.allInDisplayOrder.contains(where: { commandCount($0) > 0 }) {
+                Section(commandsTitle) { commandsSection }
+            }
         }
         .formStyle(.grouped)
         // Also while a lookup or the refresh after an Apple write runs: the
@@ -445,11 +450,7 @@ struct BulkActionsView: View {
         // progress), and a count confirmed now could be stale when sent.
         .disabled(isWorking || model.isLoading)
         .overlay {
-            if isWorking {
-                ProgressView().accessibilityLabel("In progress")
-                    .padding()
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-            }
+            if isWorking { WorkingOverlay() }
         }
         .onAppear(perform: syncSelections)
         // Server-wide and cached for the session; without it the PreStage
@@ -492,8 +493,13 @@ struct BulkActionsView: View {
         }
     }
 
+    private var commandsTitle: String {
+        model.isAppleManagedSelection(reports) ? "Device Commands" : "MDM Commands"
+    }
+
     @ViewBuilder
     private var commandsSection: some View {
+        lastAppleCommandRows
         let visible = MDMCommand.allInDisplayOrder.filter { commandCount($0) > 0 }
         ForEach(visible, id: \.self) { command in
             commandButton(command)
@@ -508,6 +514,33 @@ struct BulkActionsView: View {
             Text(blocked.joined(separator: " "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The last command through Apple Business these devices share (sent to
+    /// them together in this session), with Check Again: one status read,
+    /// nothing sent. Not shown when their last commands differ.
+    @ViewBuilder
+    private var lastAppleCommandRows: some View {
+        if let record = model.sharedAppleCommand(for: reports) {
+            LabeledContent("Last Command") {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(record.title)
+                    if let summary = record.result.statusSummary {
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Button("Check Again") {
+                runOutcome(failure: "Couldn’t Check the Command") {
+                    try await model.checkAppleCommandAgain(for: reports)
+                }
+            }
+            .help("Reads the command’s status from Apple Business once more. Nothing is sent to the devices.")
+            .accessibilityLabel("Check \(record.title) Again")
         }
     }
 
@@ -546,9 +579,10 @@ struct BulkActionsView: View {
 
     // MARK: Confirmation
 
-    /// "3 Devices", for the confirmations' titles.
+    /// "3 devices", for the confirmations' titles: full questions, in
+    /// sentence case as the device inspector's ("Move ZZ01 to site …?").
     private func count(_ n: Int) -> String {
-        "\(n) Device\(n == 1 ? "" : "s")"
+        "\(n) device\(n == 1 ? "" : "s")"
     }
 
     /// Every bulk button the same way: the action, an ellipsis when it opens
@@ -619,18 +653,18 @@ struct BulkActionsView: View {
             if let name = selectedPrestageName(computerPrestageSelection, in: actionPrestages(kind: .computer)) {
                 "Move \(count(prestageMoveCount(.computer, in: pendingReports))) to PreStage “\(name)”?"
             } else {
-                "Remove \(count(prestageMoveCount(.computer, in: pendingReports))) from Their PreStage?"
+                "Remove \(count(prestageMoveCount(.computer, in: pendingReports))) from their PreStage?"
             }
         case .applyMobilePrestage:
             if let name = selectedPrestageName(mobilePrestageSelection, in: actionPrestages(kind: .mobileDevice)) {
                 "Move \(count(prestageMoveCount(.mobileDevice, in: pendingReports))) to PreStage “\(name)”?"
             } else {
-                "Remove \(count(prestageMoveCount(.mobileDevice, in: pendingReports))) from Their PreStage?"
+                "Remove \(count(prestageMoveCount(.mobileDevice, in: pendingReports))) from their PreStage?"
             }
         case .applySite:
-            "Move \(count(siteMoveCount(in: pendingReports))) to Site “\(selectedSiteName)”?"
+            "Move \(count(siteMoveCount(in: pendingReports))) to site “\(selectedSiteName)”?"
         case .applyLocation:
-            "Move \(count(locationMoveCount(in: pendingReports))) to Location “\(selectedLocationName)”?"
+            "Move \(count(locationMoveCount(in: pendingReports))) to location “\(selectedLocationName)”?"
         case .deleteRecord:
             (model.deleteConfirmation(reports: pendingReports)?.title).map { $0 + "?" } ?? ""
         case .removeStaleRecords:
@@ -773,11 +807,12 @@ struct BulkActionsView: View {
                          notifyingUser: Bool = false) {
         let product = model.commandProduct(for: reports)
         let place = model.commandPlaceLabel(for: reports)
-        runReporting(failure: "Couldn’t Send \(command.title(on: product))") {
+        runOutcome(failure: "Couldn’t Send \(command.title(on: product))") {
             let outcome = try await model.runCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser)
             // Apple Business says what each device answered; the others "sent to"
-            return outcome.message
-                ?? "\(command.title(on: product))\(notifyingUser ? " (asking the user)" : ""): sent to \(LookupModel.deviceCount(outcome.sent)) in \(place)."
+            return CommandReport(sent: outcome.sent, message: outcome.message
+                ?? "\(command.title(on: product))\(notifyingUser ? " (asking the user)" : ""): sent to \(LookupModel.deviceCount(outcome.sent)) in \(place).",
+                incomplete: outcome.incomplete)
         }
     }
 
@@ -793,6 +828,14 @@ struct BulkActionsView: View {
     /// - Parameter failure: the alert's title when it fails, e.g.
     ///   "Couldn’t Change Site"; "Action Failed" without one.
     private func runReporting(failure: String? = nil, _ operation: @escaping () async throws -> String?) {
+        runOutcome(failure: failure) {
+            try await operation().map { CommandReport(sent: 0, message: $0) }
+        }
+    }
+
+    /// Runs an action whose outcome may be incomplete (a device that hasn't
+    /// answered yet): shown as such, never as done.
+    private func runOutcome(failure: String? = nil, _ operation: @escaping () async throws -> CommandReport?) {
         // one action at a time: a second click while one runs does nothing
         guard !isWorking else { return }
         failureTitle = failure
@@ -805,10 +848,13 @@ struct BulkActionsView: View {
             defer { model.endAction() }
             do {
                 // In the window's status bar, not a pop-up to dismiss.
-                if let message = try await operation() { model.report(message, for: origin) }
+                if let outcome = try await operation(), let message = outcome.message {
+                    model.report(message, incomplete: outcome.incomplete, for: origin)
+                }
             } catch where Stopping.isStop(error) {
-                // Stopped by the user: said in the status bar, not as a failure.
-                model.report(describe(error), for: origin)
+                // Stopped by the user: said in the status bar, not as a
+                // failure and not as done.
+                model.report(describe(error), incomplete: true, for: origin)
             } catch {
                 if let unconfirmed = error as? UnconfirmedCommand { failureTitle = unconfirmed.title }
                 errorMessage = describe(error)

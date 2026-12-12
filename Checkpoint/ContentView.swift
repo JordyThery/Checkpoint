@@ -336,13 +336,16 @@ struct ContentView: View {
     /// Stop for the retry waits, in the menu bar too: the status bar can be
     /// out of sight below the screen's edge.
     private var stopWaiting: (() -> Void)? {
-        model.waits.statusText == nil ? nil : { model.waits.cancelAll() }
+        if model.waits.statusText != nil { return { model.waits.cancelAll() } }
+        // a command through Apple Business while its status is read
+        if model.appleCommandProgress != nil { return { model.stopAppleCommand() } }
+        return nil
     }
 
     // MARK: Status bar
 
     private var showsStatusBar: Bool {
-        settings.demo.isOn || model.waits.statusText != nil || model.isLoading
+        settings.demo.isOn || model.waits.statusText != nil || model.isLoading || model.appleCommandProgress != nil
             || model.statusMessage != nil || !model.reports.isEmpty
     }
 
@@ -368,6 +371,16 @@ struct ContentView: View {
                     Button("Stop") { model.waits.cancelAll() }
                         .controlSize(.small)
                         .help("Stop waiting: the requests that wait end now and aren’t sent again")
+                } else if let progress = model.appleCommandProgress {
+                    // a command through Apple Business: sent, then its status read
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(progress)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(progress)
+                    Button("Stop") { model.stopAppleCommand() }
+                        .controlSize(.small)
+                        .help(LookupModel.appleCommandStopHelp)
                 } else if model.isLoading {
                     ProgressView().controlSize(.small).accessibilityLabel("In progress")
                     Text(progressText).monospacedDigit()
