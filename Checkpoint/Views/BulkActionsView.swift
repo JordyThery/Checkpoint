@@ -141,9 +141,23 @@ struct BulkActionsView: View {
     }
 
     private func commandCount(_ command: MDMCommand) -> Int {
-        reports.filter { report in
-            report.mdm.value.map { command.applies(to: $0.kind, product: model.product(for: report)) } ?? false
-        }.count
+        reports.filter { model.offers(command, for: $0) }.count
+    }
+
+    /// The product the selection's commands go through: Apple Business for
+    /// records in its built-in device management.
+    private var commandProduct: MDMCommand.Product {
+        model.commandProduct(for: reports)
+    }
+
+    /// Why the command is dimmed for the selection, or nil.
+    private func commandUnavailable(_ command: MDMCommand) -> String? {
+        if let reason = model.commandUnavailableReason(command, reports: reports) { return reason }
+        // dimmed when no selected device can take it, with the reason they share
+        let offered = reports.filter { model.offers(command, for: $0) }
+        let reasons = offered.map { model.commandInapplicability(command, for: $0) }
+        guard !reasons.isEmpty, reasons.allSatisfy({ $0 != nil }) else { return nil }
+        return reasons.first ?? nil
     }
 
     // MARK: Current shared state across the selection
@@ -347,13 +361,12 @@ struct BulkActionsView: View {
                                action: releaseUnavailable == nil ? { ask(.release) } : nil),
             ]
         }
-        let product = actionProduct
+        let product = commandProduct
         actions.commands = MDMCommand.allInDisplayOrder.filter { commandCount($0) > 0 }.map { command in
-            let unavailable = model.mdmActionUnavailableReason(for: reports)
-                ?? model.unavailabilityReason(for: command, reports: reports)
+            let unavailable = commandUnavailable(command)
             let opensSheet = model.commandConfirmation(command, reports: reports)?.opensSheet == true
             return DeviceMenuItem(id: command.rawValue,
-                                  title: counted(command.title(for: product), commandCount(command), opensSheet: opensSheet),
+                                  title: counted(command.title(on: product), commandCount(command), opensSheet: opensSheet),
                                   isDestructive: command.isDestructive,
                                   action: unavailable == nil ? { requestCommand(command) } : nil)
         }
@@ -362,17 +375,16 @@ struct BulkActionsView: View {
 
     @ViewBuilder
     private func commandButton(_ command: MDMCommand) -> some View {
-        let product = actionProduct
-        let unavailable = model.mdmActionUnavailableReason(for: reports)
-            ?? model.unavailabilityReason(for: command, reports: reports)
-        // An ellipsis when it opens a sheet to type into (a PIN, the number).
+        let product = commandProduct
+        let unavailable = commandUnavailable(command)
+        // An ellipsis when it opens a sheet to type into (a PIN, the number, a message).
         let opensSheet = model.commandConfirmation(command, reports: reports)?.opensSheet == true
-        Button(counted(command.title(for: actionProduct), commandCount(command), opensSheet: opensSheet),
+        Button(counted(command.title(on: product), commandCount(command), opensSheet: opensSheet),
                role: command.isDestructive ? .destructive : nil) {
             requestCommand(command)
         }
         .disabled(unavailable != nil)
-        .help(unavailable ?? command.message(for: product))
+        .help(unavailable ?? command.consequence(on: product))
         .accessibilityHint(unavailable ?? "")
     }
 
@@ -425,7 +437,7 @@ struct BulkActionsView: View {
                     }
                 }
             }
-            Section("MDM Commands") { commandsSection }
+            Section(model.isAppleManagedSelection(reports) ? "Device Commands" : "MDM Commands") { commandsSection }
         }
         .formStyle(.grouped)
         // Also while a lookup or the refresh after an Apple write runs: the
@@ -486,8 +498,13 @@ struct BulkActionsView: View {
         ForEach(visible, id: \.self) { command in
             commandButton(command)
         }
-        let blocked = visible.compactMap { model.unavailabilityReason(for: $0, reports: reports) }
-        if model.mdmActionUnavailableReason(for: reports) == nil, !blocked.isEmpty {
+        let blocked = visible.compactMap { commandUnavailable($0) }
+            .reduce(into: [String]()) { reasons, reason in
+                if !reasons.contains(reason) { reasons.append(reason) }
+            }
+        if let reason = model.commandRouteUnavailableReason(for: reports), !visible.isEmpty {
+            spanningSelectionLabel(reason)
+        } else if !blocked.isEmpty {
             Text(blocked.joined(separator: " "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -619,7 +636,7 @@ struct BulkActionsView: View {
         case .removeStaleRecords:
             model.staleRemovalConfirmation(reports: pendingReports).title + "?"
         case .command(let command):
-            (model.commandConfirmation(command, reports: pendingReports)?.title ?? command.title(for: actionProduct)) + "?"
+            (model.commandConfirmation(command, reports: pendingReports)?.title ?? command.title(on: commandProduct)) + "?"
         case nil:
             ""
         }
@@ -648,7 +665,7 @@ struct BulkActionsView: View {
         case .removeStaleRecords:
             model.staleRemovalConfirmation(reports: pendingReports).dialogMessage
         case .command(let command):
-            model.commandConfirmation(command, reports: pendingReports)?.dialogMessage ?? command.message(for: actionProduct)
+            model.commandConfirmation(command, reports: pendingReports)?.dialogMessage ?? command.consequence(on: commandProduct)
         case nil:
             ""
         }
@@ -712,7 +729,7 @@ struct BulkActionsView: View {
                 }
             }
         case .command(let command):
-            Button(command.title(for: actionProduct), role: command.isDestructive ? .destructive : nil) {
+            Button(command.title(on: commandProduct), role: command.isDestructive ? .destructive : nil) {
                 execute(command, on: asked, approval: try? model.commandConfirmation(command, reports: asked)?.approve())
             }
         case nil:
@@ -754,10 +771,13 @@ struct BulkActionsView: View {
 
     private func execute(_ command: MDMCommand, on reports: [DeviceReport], approval: MDMCommand.Confirmation.Approval?,
                          notifyingUser: Bool = false) {
-        let product = actionProduct
-        runReporting(failure: "Couldn’t Send \(command.title(for: product))") {
-            let sent = try await model.sendCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser)
-            return "\(command.title(for: product))\(notifyingUser ? " (asking the user)" : ""): sent to \(LookupModel.deviceCount(sent)) in \(product.label)."
+        let product = model.commandProduct(for: reports)
+        let place = model.commandPlaceLabel(for: reports)
+        runReporting(failure: "Couldn’t Send \(command.title(on: product))") {
+            let outcome = try await model.runCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser)
+            // Apple Business says what each device answered; the others "sent to"
+            return outcome.message
+                ?? "\(command.title(on: product))\(notifyingUser ? " (asking the user)" : ""): sent to \(LookupModel.deviceCount(outcome.sent)) in \(place)."
         }
     }
 

@@ -104,7 +104,8 @@ struct DemoModeTests {
         #expect(model.needsOrganizationRead(forDeviceCount: LookupModel.demoSerials.count), "the consent dialog still comes")
         await model.lookUp(serialsText: LookupModel.demoSerials.joined(separator: "\n"))
         // As many as JTKit's sample devices, whatever their number.
-        #expect(model.reports.count == DemoWorld.devices.count)
+        #expect(model.reports.count == DemoWorld.devices.count + DemoWorld.builtInDevices.count)
+        #expect(LookupModel.demoSerials.count == 45, "42 sample devices and 3 in built-in device management")
 
         for device in DemoWorld.missingFromIntune {
             let report = try harness.report(device)
@@ -235,6 +236,124 @@ struct DemoModeTests {
         #expect(harness.fixture.secrets.secret(for: CheckpointSecrets.account(for: demoOrg.connection)) == nil)
         #expect(harness.settings.demo.source(for: CheckpointConnection.mdm(harness.settings.mdmConnections[0]).connection) == nil)
         #expect(throws: ConnectionStoreError.self) { try harness.settings.connections.save(demoOrg) }
+        harness.expectUnchanged()
+    }
+
+    // MARK: Apple Business commands and Lost Mode (2.13.0)
+
+    /// Confirmed as in the app: the number typed and the text typed.
+    private func send(_ model: LookupModel, _ command: MDMCommand, _ reports: [DeviceReport],
+                      parameters: MDMCommand.Parameters = .init()) async -> String {
+        do {
+            let confirmation = try #require(model.commandConfirmation(command, reports: reports))
+            let approval = try confirmation.approve(typedCount: confirmation.typedCount.map(String.init) ?? "",
+                                                    parameters: parameters)
+            return try await model.runCommand(command, reports: reports, approval: approval).message ?? ""
+        } catch {
+            return describe(error)
+        }
+    }
+
+    @Test("The three devices in Apple's built-in device management: found, with their commands")
+    func builtInDevices() async throws {
+        let harness = DemoHarness()
+        let model = harness.model
+        #expect(DemoWorld.builtInDevices.map(\.family) == [.mac, .iPad, .iPhone])
+        await model.lookUp(serialsText: DemoWorld.builtInDevices.map(\.serial).joined(separator: "\n"))
+        let mac = try harness.report(DemoWorld.builtInDevices[0])
+        let iPad = try harness.report(DemoWorld.builtInDevices[1])
+        let iPhone = try harness.report(DemoWorld.builtInDevices[2])
+        for report in [mac, iPad, iPhone] {
+            #expect(report.mdm.value?.managedByApple == true, "\(report.serial)")
+        }
+        #expect(model.commands(for: mac) == [.lockComputer, .wipeComputer])
+        #expect(model.commands(for: iPhone) == [.clearPasscode, .enableLostMode, .playLostModeSound, .disableLostMode, .wipeMobile])
+        // the iPhone is in Lost Mode; the iPad isn't
+        _ = try await model.appleManagementDetail(for: iPhone)
+        _ = try await model.appleManagementDetail(for: iPad)
+        #expect(model.lostModeState(for: iPhone) == true)
+        #expect(model.lostModeState(for: iPad) == false)
+        #expect(model.commandInapplicability(.enableLostMode, for: iPhone) == "The device is already in Lost Mode.")
+        #expect(model.commandInapplicability(.clearPasscode, for: iPhone) == MDMCommand.inLostModeMessage)
+        #expect(model.commandInapplicability(.playLostModeSound, for: iPad) == "The device isn’t in Lost Mode.")
+        harness.expectUnchanged()
+    }
+
+    @Test("Lock Computer on the demo Mac is acknowledged; the iPad stays waiting for the device")
+    func appleCommands() async throws {
+        let harness = DemoHarness()
+        let model = harness.model
+        let devices = DemoWorld.builtInDevices
+        await model.lookUp(serialsText: devices.map(\.serial).joined(separator: "\n"))
+        let mac = try harness.report(devices[0])
+        let lock = await send(model, .lockComputer, [mac], parameters: .init(message: "Return to IT"))
+        #expect(lock == "Lock Computer: 1 acknowledged.")
+        #expect(model.settings.demo.appleBusinessServer.isLocked(serial: mac.serial) == true)
+        #expect(model.lastAppleCommand(for: mac)?.line(for: mac.serial) == "acknowledged.")
+        let entry = try #require(model.log.entries.last { $0.category == "Action" })
+        #expect(entry.connection == "Contoso (Demo)")
+        #expect(!entry.detail.contains("Return to IT"))
+
+        let iPad = try harness.report(devices[1])
+        let waiting = await send(model, .clearPasscode, [iPad])
+        #expect(waiting.hasPrefix("Clear Passcode: 1 waiting for the device."))
+        #expect(try await model.checkAppleCommandAgain(for: iPad).contains("waiting for the device"))
+        harness.expectUnchanged()
+    }
+
+    @Test("Lost Mode on the demo iPhone: Play Sound, Disable, Enable again; the state follows")
+    func appleLostMode() async throws {
+        let harness = DemoHarness()
+        let model = harness.model
+        let device = DemoWorld.builtInDevices[2]
+        await model.lookUp(serialsText: device.serial)
+        let server = model.settings.demo.appleBusinessServer
+        #expect(server.isInLostMode(serial: device.serial) == true)
+        #expect(await send(model, .playLostModeSound, [try harness.report(device)]) == "Play Lost Mode Sound: 1 acknowledged.")
+        #expect(await send(model, .disableLostMode, [try harness.report(device)]) == "Disable Lost Mode: 1 acknowledged.")
+        #expect(server.isInLostMode(serial: device.serial) == false)
+        _ = try await model.appleManagementDetail(for: try harness.report(device))
+        #expect(model.lostModeState(for: try harness.report(device)) == false)
+        let enable = await send(model, .enableLostMode, [try harness.report(device)],
+                                parameters: .init(message: "Found? Call Contoso IT.", phoneNumber: "+1 555 0100"))
+        #expect(enable == "Enable Lost Mode: 1 acknowledged.")
+        #expect(server.isInLostMode(serial: device.serial) == true)
+        harness.expectUnchanged()
+    }
+
+    @Test("The Wipe confirmation of a demo device in Apple's built-in device management has the Activation Lock check")
+    func appleWipeActivationLock() async throws {
+        let harness = DemoHarness()
+        let model = harness.model
+        let device = DemoWorld.builtInDevices[2]
+        await model.lookUp(serialsText: device.serial)
+        let report = try harness.report(device)
+        let confirmation = try #require(model.commandConfirmation(.wipeMobile, reports: [report]))
+        #expect(confirmation.connectionLine?.contains("Contoso (Demo)") == true)
+        let check = try #require(model.typedConfirmation(.wipeMobile, confirmation, reports: [report]).activationLock)
+        await check.read { try await model.activationLock(for: $0) }
+        guard case .enabled = check.state(of: device.serial) else {
+            Issue.record("the demo iPhone is Activation Locked: \(check.state(of: device.serial).label)"); return
+        }
+        #expect(model.settings.demo.appleBusinessServer.commandTypes.isEmpty, "only confirmed, never sent")
+        harness.expectUnchanged()
+    }
+
+    @Test("Lost Mode on the demo Jamf Pro: Enable, Play Sound and Disable; the record's state follows")
+    func jamfProLostMode() async throws {
+        let harness = DemoHarness()
+        let model = harness.model
+        let device = try #require(DemoWorld.devices(managedBy: .jamfPro).first { !$0.isComputer })
+        await model.lookUp(serialsText: device.serial)
+        let server = model.settings.demo.jamfProServer
+        let enable = await send(model, .enableLostMode, [try harness.report(device)], parameters: .init(message: "Return to the desk"))
+        #expect(server.isInLostMode(serial: device.serial) == true, "\(enable)")
+        // the record read before Enable is out of date: unknown, so nothing is dimmed by it
+        #expect(model.lostModeState(for: try harness.report(device)) == nil)
+        #expect(model.commandInapplicability(.disableLostMode, for: try harness.report(device)) == nil)
+        #expect(await send(model, .playLostModeSound, [try harness.report(device)]) == "")
+        #expect(await send(model, .disableLostMode, [try harness.report(device)]) == "")
+        #expect(server.isInLostMode(serial: device.serial) == false)
         harness.expectUnchanged()
     }
 

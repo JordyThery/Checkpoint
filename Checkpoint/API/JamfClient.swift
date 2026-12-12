@@ -78,6 +78,8 @@ struct JamfMobileDeviceRecord: Sendable {
     var awaitingConfiguration: Bool? = nil
     var lockdownModeEnabled: Bool? = nil
     var returnToServiceEnabled: Bool? = nil
+    /// In Lost Mode (JTKit 1.17.0); nil is unknown. No location is read.
+    var lostModeEnabled: Bool? = nil
 }
 
 /// The outcome of a batched read: the records found, keyed by uppercased
@@ -718,7 +720,8 @@ actor JamfClient {
             isSupervised: general?.supervised,
             awaitingConfiguration: general?.awaitingConfiguration,
             lockdownModeEnabled: device.security?.lockdownModeEnabled,
-            returnToServiceEnabled: general?.returnToServiceEnabled
+            returnToServiceEnabled: general?.returnToServiceEnabled,
+            lostModeEnabled: device.security?.lostModeEnabled
         )
     }
 
@@ -732,6 +735,13 @@ actor JamfClient {
               approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) async throws -> MDMCommand.Result {
         try commandGuard.check(command, "\(command.title) (Jamf Pro client), \(LookupModel.deviceCount(targets.count))")
         return try await jamf().send(command, to: targets, approval: approval, notifyingUser: notifyingUser)
+    }
+
+    /// This connection, for a Lost Mode confirmation (JTKit 1.17.0): its
+    /// approval is refused by any other connection. Nil when the client
+    /// can't be made.
+    nonisolated var commandDestination: MDMCommand.Destination? {
+        try? client.get().commandDestination
     }
 
     func deleteComputer(id: String) async throws {

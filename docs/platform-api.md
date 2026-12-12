@@ -49,6 +49,7 @@ Permissions are granted per capability on the integration, rather than per privi
 | PreStage filtering per ADE token | `device-enrollment-program-instances:read` |
 | MDM commands, including Restart and Shut Down Computer, except the rows below | `device-actions:execute` |
 | Lock, Wipe, Remove MDM Profile and Update Inventory | `destructive-device-actions:execute` |
+| Enable Lost Mode, Play Lost Mode Sound and Disable Lost Mode (to confirm) | `destructive-device-actions:execute` |
 | Deleting a device record | `destructive-device-actions:execute` |
 | Redeploy Jamf Framework | `device-actions:execute`, `computer-check-in:read` |
 | Restart and Shut Down (iPhone, iPad) | `devices:read` to resolve the device, plus the device actions above |
@@ -63,7 +64,7 @@ Permissions are granted per capability on the integration, rather than per privi
 
 Device compliance takes two scopes because Checkpoint asks two questions: whether the Device Compliance integration is switched on at all, and what it says about a given device. Without `conditional-access:read` the first answer is simply unknown, and the per-device read decides on its own.
 
-The four secrets take four separate scopes, so granting one doesn’t grant the others. Update Inventory is sent through the Classic API’s mobile device command, which the gateway counts as a destructive device action, as it does deleting a device record.
+The four secrets take four separate scopes, so granting one doesn’t grant the others. Update Inventory is sent through the Classic API’s mobile device command, which the gateway counts as a destructive device action, as it does deleting a device record. The Lost Mode commands go through the same Classic endpoint (`/proclassic/mobiledevicecommands`), so they are expected to need the same scope; that is still to be confirmed on a real tenant.
 
 ## What the gateway can’t carry
 
@@ -73,7 +74,7 @@ The four secrets take four separate scopes, so granting one doesn’t grant the 
 | --- | --- |
 | Renew MDM Profile | Accepted by the gateway, but renews nothing: every device comes back under `udidsNotProcessed`, for computers and mobile devices alike, on an instance that renews them fine over a direct connection |
 
-Everything else works, including lookups, PreStages, sites, Lock, Clear Passcode, Wipe, Remove MDM Profile, Restart and Shut Down. A Mac’s Restart and Shut Down go through the Jamf Pro passthrough (`/pro/v2/mdm/commands`) with its management ID, as on a direct connection; an iPhone’s or iPad’s use the platform device actions. Use a Jamf Pro connection when you need to renew an MDM profile.
+Everything else works, including lookups, PreStages, sites, Lock, Clear Passcode, Lost Mode, Wipe, Remove MDM Profile, Restart and Shut Down. A Mac’s Restart and Shut Down go through the Jamf Pro passthrough (`/pro/v2/mdm/commands`) with its management ID, as on a direct connection; an iPhone’s or iPad’s use the platform device actions. Use a Jamf Pro connection when you need to renew an MDM profile.
 
 FileVault state, mobile passcode state, software update state, managed local administrator accounts and the group lookup were each checked over both connections and returned identical results, so there is no difference in what Checkpoint can show.
 

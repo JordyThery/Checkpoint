@@ -8,7 +8,9 @@ import SwiftUI
 /// than selected receive it is said before anything is typed. Restart
 /// Computer comes here too, for its choice to ask the Mac's user instead of
 /// restarting at once (off until chosen), and every wipe, for the devices'
-/// Activation Lock. Otherwise, when nothing has to be
+/// Activation Lock, and the commands that show text on the device (Enable
+/// Lost Mode; Lock Computer through Apple Business): a message, a phone
+/// number and, for Lost Mode, a footnote, never stored. Otherwise, when nothing has to be
 /// typed, the inspectors use a dialog instead (`opensSheet`).
 struct CommandConfirmationSheet: View {
     let confirmation: MDMCommand.Confirmation
@@ -24,12 +26,35 @@ struct CommandConfirmationSheet: View {
     @State private var pin = ""
     @State private var pinAgain = ""
     @State private var typedCount = ""
+    @State private var lockMessage = ""
+    @State private var phoneNumber = ""
+    @State private var footnote = ""
     @FocusState private var focused: Field?
 
-    private enum Field { case pin, pinAgain, count }
+    private enum Field { case pin, pinAgain, count, message }
+
+    /// What the device shows, as typed.
+    private var parameters: MDMCommand.Parameters {
+        MDMCommand.Parameters(message: lockMessage, phoneNumber: phoneNumber, footnote: footnote)
+    }
 
     private var problem: String? {
-        confirmation.problem(typedCount: typedCount, pin: pin, pinAgain: pinAgain)
+        confirmation.problem(typedCount: typedCount, pin: pin, pinAgain: pinAgain, parameters: parameters)
+    }
+
+    /// Enable Lost Mode, or Lock Computer through Apple Business.
+    private var takesMessage: Bool {
+        guard let command = confirmation.command, let product = confirmation.product else { return false }
+        return command.takesMessage(on: product)
+    }
+
+    private var takesFootnote: Bool { confirmation.command?.takesFootnote == true }
+
+    /// Enable Lost Mode needs a message or a phone number; Lock's are optional.
+    private var messageRequired: Bool { confirmation.command == .enableLostMode }
+
+    private var hasTyped: Bool {
+        !(pin.isEmpty && pinAgain.isEmpty && typedCount.isEmpty && lockMessage.isEmpty && phoneNumber.isEmpty && footnote.isEmpty)
     }
 
     private var offersNotifyUser: Bool { confirmation.command?.canNotifyUser == true }
@@ -70,6 +95,23 @@ struct CommandConfirmationSheet: View {
                         Text("Needs macOS 11.4 or later. A Mac on an earlier version may restart immediately.")
                     }
                 }
+                if takesMessage {
+                    Section {
+                        TextField("Message", text: $lockMessage, prompt: Text(messageRequired ? "Shown on the lock screen" : "Optional"),
+                                  axis: .vertical)
+                            .lineLimit(1...3)
+                            .focused($focused, equals: .message)
+                        TextField("Phone Number", text: $phoneNumber, prompt: Text(messageRequired ? "Shown on the lock screen" : "Optional"))
+                            .textContentType(.telephoneNumber)
+                        if takesFootnote {
+                            TextField("Footnote", text: $footnote, prompt: Text("Optional"))
+                        }
+                    } footer: {
+                        Text(messageRequired
+                             ? "A message, a phone number or both. The device shows them until Lost Mode is disabled. Nothing is saved."
+                             : "Shown on the locked Mac. Nothing is saved.")
+                    }
+                }
                 if confirmation.asksPINTwice {
                     Section {
                         SecureField("PIN", text: $pin, prompt: Text("6 digits"))
@@ -93,7 +135,7 @@ struct CommandConfirmationSheet: View {
         } footer: {
             // A refused confirmation has nothing to type, so its reason shows
             // at once; otherwise only once something has been typed.
-            if let problem, confirmation.isRefused || !(pin.isEmpty && pinAgain.isEmpty && typedCount.isEmpty) {
+            if let problem, confirmation.isRefused || hasTyped {
                 Text(problem)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -104,7 +146,8 @@ struct CommandConfirmationSheet: View {
             // Never the default button: Return mustn't send something that
             // can't be undone.
             Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
-                guard let approval = try? confirmation.approve(typedCount: typedCount, pin: pin, pinAgain: pinAgain) else { return }
+                guard let approval = try? confirmation.approve(typedCount: typedCount, pin: pin, pinAgain: pinAgain,
+                                                               parameters: parameters) else { return }
                 dismiss()
                 onConfirm(approval, offersNotifyUser && notifyUser)
             }
@@ -117,6 +160,8 @@ struct CommandConfirmationSheet: View {
         .onAppear {
             if confirmation.asksPINTwice {
                 focused = .pin
+            } else if takesMessage {
+                focused = .message
             } else if confirmation.typedCount != nil {
                 focused = .count
             }
@@ -138,5 +183,13 @@ struct CommandConfirmationSheet: View {
     CommandConfirmationSheet(
         confirmation: MDMCommand.Confirmation(.restartComputer, plan: MDMCommand.restartComputer.plan(for: [mac], on: .jamfPro),
                                               on: .jamfPro, connectionName: "Lab Jamf"),
+        onConfirm: { _, _ in })
+}
+
+#Preview("Enable Lost Mode") {
+    let iPad = MDMCommand.Target.appleBusiness(serial: "ZZDEMOI01XX", kind: .mobileDevice, supervised: true)
+    CommandConfirmationSheet(
+        confirmation: MDMCommand.Confirmation(.enableLostMode, plan: MDMCommand.enableLostMode.plan(for: [iPad], on: .appleBusiness),
+                                              on: .appleBusiness, connectionName: "Contoso"),
         onConfirm: { _, _ in })
 }

@@ -234,8 +234,9 @@ struct ReadmePermissionsTests {
             (p.sendComputerRemoteLockCommand, destructive), (p.sendMobileDeviceRemoteLockCommand, destructive),
             (p.sendComputerRemoteWipeCommand, destructive), (p.sendMobileDeviceRemoteWipeCommand, destructive),
             (p.sendComputerUnmanageCommand, destructive), (p.unmanageMobileDevices, destructive),
-            // the Classic API's mobile device command
-            (p.sendInventoryRequestsToMobileDevices, destructive),
+            // the Classic API's mobile device commands (Lost Mode: the same
+            // endpoint's permission, to confirm in the hand check)
+            (p.sendInventoryRequestsToMobileDevices, destructive), (p.sendMobileDeviceLostModeCommand, destructive),
             (p.deleteComputers, destructive), (p.deleteMobileDevices, destructive),
         ]
         return Dictionary(pairs.map { ($0.0.rawValue, $0.1) }, uniquingKeysWith: { first, _ in first })
@@ -307,7 +308,8 @@ struct ReadmePermissionsTests {
         _ = try? await school.move(udids: [Self.udid], toLocation: "1")
         _ = try? await school.trash(udid: Self.udid)
         for kind in [Checkpoint.DeviceKind.computer, .mobileDevice] {
-            for command in MDMCommand.commands(for: kind, product: .jamfSchool) {
+            // Lost Mode is listed dimmed and never sent (no API for it)
+            for command in MDMCommand.commands(for: kind, product: .jamfSchool) where !command.isLostMode {
                 let target = MDMCommand.Target.jamfSchool(serial: Self.serial, udid: Self.udid, kind: kind.commandKind)
                 let plan = command.plan(for: [target], on: .jamfSchool)
                 let approval = command.needsApproval(on: .jamfSchool)
@@ -335,7 +337,8 @@ struct ReadmePermissionsTests {
         let required: Set<String> = [name("GET", "deviceManagement/managedDevices")]
         var all = required
         for kind in [Checkpoint.DeviceKind.computer, .mobileDevice] {
-            for command in MDMCommand.commands(for: kind, product: .intune) + [.deleteRecord] {
+            // Lost Mode is listed dimmed and never sent (Graph beta only)
+            for command in MDMCommand.commands(for: kind, product: .intune).filter({ !$0.isLostMode }) + [.deleteRecord] {
                 let request = try #require(command.intuneRequest(deviceID: "i-1"), "\(command)")
                 all.insert(name(request.method, request.path))
             }

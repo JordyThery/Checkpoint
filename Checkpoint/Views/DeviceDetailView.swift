@@ -165,8 +165,12 @@ struct DeviceDetailView: View {
             if detail.deviceLockStatus?.uppercased() == "LOCKED" {
                 LabeledContent("Locked") { StatusBadge("Yes", style: .attention) }
             }
-            if detail.lostModeStatus?.uppercased() == "ENABLED" {
-                LabeledContent("Lost Mode") { StatusBadge("Enabled", style: .attention) }
+            // iPhone and iPad; nothing when Apple doesn't say
+            if report.mdm.value?.kind == .mobileDevice, let lostMode = detail.isInLostMode {
+                LabeledContent("Lost Mode") {
+                    if lostMode { StatusBadge("Enabled", style: .attention) } else { Text("Disabled") }
+                }
+                .help("Reported by Apple Business. Checkpoint never reads or shows the device’s location.")
             }
             if detail.deviceEraseStatus?.uppercased() == "ERASED" {
                 LabeledContent("Erased") { StatusBadge("Yes", style: .attention) }
@@ -262,6 +266,14 @@ struct DeviceDetailView: View {
                 }
                 Section("MDM Commands") { commandButtons(info) }
                     .disabled(actionsDimmed)
+            } else if let info = report.mdm.value, info.managedByApple, !model.commands(for: report).isEmpty {
+                // Apple Business's built-in device management (2.13.0): its
+                // commands, and the last one's status with Check Again.
+                Section("Device Commands") {
+                    lastAppleCommandRow
+                    commandButtons(info)
+                }
+                .disabled(actionsDimmed)
             }
             // Records beside the working one, each with the way out that
             // fits its product. This is where a stale record gets cleaned up
@@ -294,6 +306,18 @@ struct DeviceDetailView: View {
         }
         // Kept out of loadDeviceDetail: it is server-wide, cached for the
         // session, and slow enough that the rows above should not wait on it.
+        // After a command through Apple Business: only this device's detail
+        // is read again, nothing else of the inspector.
+        .task(id: model.appleDetailRevision) {
+            guard model.appleDetailRevision > 0, report.mdm.value?.managedByApple == true,
+                  model.appleManagedState(for: report) == nil else { return }
+            do {
+                let detail = try await model.appleManagementDetail(for: report)
+                if !Task.isCancelled { appleDetail = detail }
+            } catch {
+                if !Task.isCancelled, !Stopping.isStop(error) { appleReadErrors[.management] = describe(error) }
+            }
+        }
         .task(id: report.mdm.value?.connectionID) {
             if let connection = model.connection(for: report) {
                 await model.loadADEInstances(for: connection)
@@ -432,7 +456,7 @@ struct DeviceDetailView: View {
         case .removeOtherRecord(let info):
             model.recordRemovalConfirmation(info, serial: report.serial).title + "?"
         case .command(let command):
-            (model.commandConfirmation(command, reports: [report])?.title ?? "\(command.title(for: model.product(for: report))) — \(report.serial)") + "?"
+            (model.commandConfirmation(command, reports: [report])?.title ?? "\(command.title(on: model.commandProduct(for: [report]))) — \(report.serial)") + "?"
         case .viewLocalAdminPassword(let account):
             LookupModel.revealConfirmation(.localAdminPassword, account: account.username, rotationTime: rotationTime)?.title ?? ""
         case nil:
@@ -457,7 +481,7 @@ struct DeviceDetailView: View {
         case .removeOtherRecord(let info):
             model.recordRemovalConfirmation(info, serial: report.serial).dialogMessage
         case .command(let command):
-            model.commandConfirmation(command, reports: [report])?.dialogMessage ?? command.message(for: model.product(for: report))
+            model.commandConfirmation(command, reports: [report])?.dialogMessage ?? command.consequence(on: model.commandProduct(for: [report]))
         case .viewLocalAdminPassword(let account):
             LookupModel.revealConfirmation(.localAdminPassword, account: account.username, rotationTime: rotationTime)?.message ?? ""
         case nil:
@@ -531,7 +555,7 @@ struct DeviceDetailView: View {
                 }
             }
         case .command(let command):
-            Button(command.title(for: model.product(for: report)), role: command.isDestructive ? .destructive : nil) {
+            Button(command.title(on: model.commandProduct(for: [report])), role: command.isDestructive ? .destructive : nil) {
                 execute(command, approval: try? model.commandConfirmation(command, reports: [report])?.approve())
             }
         case .viewLocalAdminPassword(let account):
@@ -1037,6 +1061,13 @@ struct DeviceDetailView: View {
         }
         if capabilities.contains(.lockdownMode) {
             LabeledContent("Lockdown Mode", value: info.lockdownModeEnabled.map { $0 ? "On" : "Off" } ?? "Unknown")
+        }
+        // Only when Jamf Pro says: unknown is no row, never "Off". No location.
+        if capabilities.contains(.lostMode), info.kind == .mobileDevice, let lostMode = info.lostModeEnabled {
+            LabeledContent("Lost Mode") {
+                if lostMode { StatusBadge("Enabled", style: .attention) } else { Text("Disabled") }
+            }
+            .help("Reported by Jamf Pro when the device was looked up. Checkpoint never reads or shows the device’s location.")
         }
         if capabilities.contains(.returnToService), info.kind == .mobileDevice {
             LabeledContent("Return to Service", value: info.returnToServiceEnabled.map { $0 ? "On" : "Off" } ?? "Unknown")
@@ -1645,13 +1676,12 @@ struct DeviceDetailView: View {
                                action: releaseUnavailable == nil ? { pending = .release } : nil),
             ]
         }
-        if let info = report.mdm.value {
-            let product = model.product(for: report)
-            actions.commands = MDMCommand.commands(for: info.kind, product: product).map { command in
-                let unavailable = model.unavailabilityReason(for: command, reports: [report])
-                    ?? command.inapplicabilityReason(for: info)
+        if report.mdm.value != nil {
+            let product = model.commandProduct(for: [report])
+            actions.commands = model.commands(for: report).map { command in
+                let unavailable = commandUnavailable(command)
                 let opensSheet = model.commandConfirmation(command, reports: [report])?.opensSheet == true
-                return DeviceMenuItem(id: command.rawValue, title: command.title(for: product) + (opensSheet ? "…" : ""),
+                return DeviceMenuItem(id: command.rawValue, title: command.title(on: product) + (opensSheet ? "…" : ""),
                                       isDestructive: command.isDestructive,
                                       action: unavailable == nil ? { requestCommand(command) } : nil)
             }
@@ -1659,25 +1689,31 @@ struct DeviceDetailView: View {
         return actions
     }
 
+    /// Why the command is dimmed for this device, or nil: the route or
+    /// connection first, then what Checkpoint knows of the device.
+    private func commandUnavailable(_ command: MDMCommand) -> String? {
+        model.commandUnavailableReason(command, reports: [report]) ?? model.commandInapplicability(command, for: report)
+    }
+
     @ViewBuilder
     private func commandButtons(_ info: ManagedDeviceInfo) -> some View {
-        let product = model.product(for: report)
-        ForEach(MDMCommand.commands(for: info.kind, product: product), id: \.self) { command in
-            let unavailable = model.unavailabilityReason(for: command, reports: [report])
-                ?? command.inapplicabilityReason(for: info)
-            // An ellipsis when it opens a sheet to type into (the PIN).
+        let product = model.commandProduct(for: [report])
+        let commands = model.commands(for: report)
+        ForEach(commands, id: \.self) { command in
+            let unavailable = commandUnavailable(command)
+            // An ellipsis when it opens a sheet to type into (the PIN, a message).
             let opensSheet = model.commandConfirmation(command, reports: [report])?.opensSheet == true
-            Button(command.title(for: model.product(for: report)) + (opensSheet ? "…" : ""),
+            Button(command.title(on: product) + (opensSheet ? "…" : ""),
                    role: command.isDestructive ? .destructive : nil) {
                 requestCommand(command)
             }
             .disabled(unavailable != nil)
-            .help(unavailable ?? command.message(for: product))
+            .help(unavailable ?? command.consequence(on: product))
             .accessibilityHint(unavailable ?? "")
         }
         // Each reason once: several commands often share one.
-        let blocked = MDMCommand.commands(for: info.kind, product: product)
-            .compactMap { model.unavailabilityReason(for: $0, reports: [report]) ?? $0.inapplicabilityReason(for: info) }
+        let blocked = commands
+            .compactMap { commandUnavailable($0) }
             .reduce(into: [String]()) { reasons, reason in
                 if !reasons.contains(reason) { reasons.append(reason) }
             }
@@ -1688,15 +1724,43 @@ struct DeviceDetailView: View {
         }
     }
 
+    /// The last command sent through Apple Business to this device in this
+    /// session, with Check Again (one status read, nothing sent).
+    @ViewBuilder
+    private var lastAppleCommandRow: some View {
+        if let record = model.lastAppleCommand(for: report) {
+            LabeledContent("Last Command") {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(record.title)
+                    Text(record.line(for: report.serial) ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Button("Check Again") {
+                run(failure: "Couldn’t Check the Command") {
+                    let message = try await model.checkAppleCommandAgain(for: report)
+                    model.report(message, for: [report.serial])
+                }
+            }
+            .help("Reads the command’s status from Apple Business once more. Nothing is sent to the device.")
+        }
+    }
+
     /// Sends to the devices the confirmation was asked for (`reports`, kept
     /// when it was shown), else to this device as it is now.
     private func execute(_ command: MDMCommand, on reports: [DeviceReport]? = nil,
                          approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) {
         let asked = reports ?? [report]
-        let title = command.title(for: model.product(for: report)) + (notifyingUser ? " (asking the user)" : "")
-        run(successMessage: "\(title): sent to \(report.serial) in \(model.product(for: report).label).",
-            failure: "Couldn’t Send \(command.title(for: model.product(for: report)))") {
-            try await model.sendCommand(command, reports: asked, approval: approval, notifyingUser: notifyingUser)
+        let product = model.commandProduct(for: asked)
+        let title = command.title(on: product) + (notifyingUser ? " (asking the user)" : "")
+        let place = model.commandPlaceLabel(for: asked)
+        let serial = report.serial
+        run(failure: "Couldn’t Send \(command.title(on: product))") {
+            let outcome = try await model.runCommand(command, reports: asked, approval: approval, notifyingUser: notifyingUser)
+            // Apple Business says what each device answered; the others "sent to"
+            model.report(outcome.message ?? "\(title): sent to \(serial) in \(place).", for: [serial])
         }
     }
 

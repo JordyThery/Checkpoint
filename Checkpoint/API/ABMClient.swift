@@ -233,6 +233,9 @@ nonisolated final class ABMClient: Sendable {
     let client: ABM.Client
     /// Refuses every write under tests (a second check after the model's).
     let writeGuard: ActionGuard
+    /// Refuses every device command under tests (a second check after the
+    /// model's; JTKit refuses it a third time).
+    let commandGuard: ActionGuard
 
     /// - Parameter privateKey: read at each sign-in, so a new key is used at once.
     init(
@@ -246,9 +249,11 @@ nonisolated final class ABMClient: Sendable {
         clock: ABMClock = .live,
         rateLimit: RateLimit? = ABM.rateLimit,
         writeGuard: ActionGuard = .off,
+        commandGuard: ActionGuard = .off,
         waits: RequestWaits? = nil
     ) {
         self.writeGuard = writeGuard
+        self.commandGuard = commandGuard
         var recorder = ABM.recorder(kind.service, session: session, log: log, connection: connectionName)
         recorder.waits = waits
         let tokens = ABM.TokenProvider(service: kind.service, clientID: clientID, keyID: keyID, privateKey: privateKey,
@@ -256,7 +261,11 @@ nonisolated final class ABMClient: Sendable {
         let sleep = clock.sleep
         client = ABM.Client(service: kind.service, tokens: tokens, recorder: recorder, rateLimit: rateLimit,
                             sleep: { try await sleep(Double($0.components.seconds) + Double($0.components.attoseconds) / 1e18) },
-                            now: clock.now)
+                            now: clock.now,
+                            // JTKit's own refusal under tests; off only for a
+                            // client whose guard is off (a demo connection, a
+                            // unit test on a mock server, the app outside tests)
+                            commandsUnderTests: commandGuard.isActive ? .refusedUnderTests(log: .commands) : .allowed)
     }
 
     convenience init(clientID: String, keyID: String, privateKeyPEM: String, kind: AppleOrgKind = .business,
@@ -295,6 +304,22 @@ nonisolated final class ABMClient: Sendable {
         try writeGuard.check("Apple \(type.rawValue), \(LookupModel.deviceCount(serials.count))")
         return try await client.submit(try ABM.Activity(type, serials: serials, serverID: mdmServerID, deadline: migrationDeadline))
     }
+
+    /// Sends a device command through Apple Business's built-in device
+    /// management and reads its status for up to 30 seconds (JTKit 1.17.0).
+    func sendCommand(_ command: MDMCommand, to targets: [MDMCommand.Target],
+                     approval: MDMCommand.Confirmation.Approval?) async throws -> MDMCommand.Result {
+        try commandGuard.check(command, "\(command.title) (Apple Business client), \(LookupModel.deviceCount(targets.count))")
+        return try await client.send(command, to: targets, approval: approval)
+    }
+
+    /// One more status read of a command sent before; nothing is sent.
+    func checkAgain(_ result: MDMCommand.Result) async throws -> MDMCommand.Result {
+        try await client.checkAgain(result)
+    }
+
+    /// This organization, for a command's confirmation.
+    var commandDestination: MDMCommand.Destination { client.commandDestination }
 
     /// Watches a write until Apple has finished with it (2 minutes at most).
     func watch(activityID: String?) async throws -> ABM.ActivityOutcome {

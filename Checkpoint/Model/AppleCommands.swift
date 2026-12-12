@@ -1,0 +1,356 @@
+import Foundation
+import JTKit
+
+// Device commands through Apple Business's built-in device management
+// (2.13.0, Apple Business API 2.9, JTKit 1.17.0), and Lost Mode on every
+// product. JTKit has the requests, titles, consequences and confirmation
+// rules; which commands Checkpoint offers, in which order, and the
+// one-organization rule are here.
+
+/// The switches for Apple Business's commands.
+enum AppleBusinessCommands {
+    /// Lock Computer ships only if Jordy's hand check shows where Apple
+    /// Business keeps the unlock PIN (Apple's request has no PIN field).
+    /// False removes it from the inspector, the Device menu and the bulk
+    /// actions; nothing else changes.
+    @MainActor static var offersLock = true
+}
+
+extension MDMCommand {
+    /// Commands offered for a device in Apple Business's built-in device
+    /// management, in the order they are shown; the erase last. Never the
+    /// three that set a secret (Set Recovery Lock, Set Firmware Password,
+    /// Rotate FileVault Key), and no Lock for Apple Vision Pro until one is
+    /// checked by hand.
+    ///
+    /// Adding or removing one means a row in `docs/permissions.md` and the
+    /// README's Permissions tables (`ReadmePermissionsTests`).
+    ///
+    /// - Parameter family: Apple's product family (Mac, iPhone, iPad,
+    ///   AppleTV, Watch, Vision); nil when unknown, which gets the erase only.
+    nonisolated static func appleBusinessCommands(for kind: Checkpoint.DeviceKind, family: String?,
+                                                  offersLock: Bool) -> [MDMCommand] {
+        switch kind {
+        case .computer:
+            (offersLock ? [.lockComputer] : []) + [.wipeComputer]
+        case .mobileDevice:
+            isPhoneOrPad(family)
+                ? [.clearPasscode, .enableLostMode, .playLostModeSound, .disableLostMode, .wipeMobile]
+                : [.wipeMobile]
+        }
+    }
+
+    /// iPhone or iPad, the only devices Lost Mode and Clear Passcode reach.
+    nonisolated static func isPhoneOrPad(_ family: String?) -> Bool {
+        guard let family = family?.lowercased() else { return false }
+        return family == "iphone" || family == "ipad"
+    }
+}
+
+extension MDMProduct {
+    /// Why the product has no Lost Mode, shown on its dimmed Lost Mode
+    /// commands; nil for Jamf Pro, which has it (`MDMCapabilities.lostMode`).
+    var lostModeUnavailableReason: String? {
+        switch self {
+        case .jamfPro: nil
+        case .jamfSchool: "Jamf School’s API has no Lost Mode."
+        case .intune: "Enabling Lost Mode is in Microsoft Graph beta only; Checkpoint uses v1.0."
+        }
+    }
+}
+
+/// What came of the last command sent through Apple Business to a device in
+/// this session, for the inspector's Check Again. Memory only: Apple has no
+/// list of executions, so after quitting the device's own state tells.
+struct AppleCommandRecord {
+    let title: String
+    let orgID: UUID
+    var result: MDMCommand.Result
+
+    /// This device's line, e.g. "waiting for the device."
+    func line(for serial: String) -> String? {
+        result.outcomes.first { $0.target.serial.caseInsensitiveCompare(serial) == .orderedSame }
+            .map { $0.outcome.line ?? Self.sentLine($0.outcome) }
+    }
+
+    private static func sentLine(_ outcome: MDMCommand.Outcome) -> String {
+        switch outcome {
+        case .acknowledged: "acknowledged."
+        case .sent: "sent."
+        default: "not sent."
+        }
+    }
+}
+
+/// What a command did, for the status bar: Apple Business's status summary
+/// and device lines; nil for the other products, whose views say "sent to".
+struct CommandReport {
+    let sent: Int
+    let message: String?
+}
+
+extension LookupModel {
+    // MARK: Which route
+
+    /// Every selected record is in Apple's built-in device management.
+    func isAppleManagedSelection(_ reports: [DeviceReport]) -> Bool {
+        let records = reports.compactMap(\.mdm.value)
+        return !records.isEmpty && records.allSatisfy(\.managedByApple)
+    }
+
+    /// The one Apple Business organization a command for these records goes
+    /// to, from the records themselves (a built-in record's connection is its
+    /// organization), never from the toolbar.
+    func appleCommandOrg(for reports: [DeviceReport]) -> ABMConfig? {
+        guard isAppleManagedSelection(reports) else { return nil }
+        let ids = Set(reports.compactMap { $0.mdm.value?.connectionID })
+        guard ids.count == 1, let id = ids.first, let org = abmOrgs.first(where: { $0.id == id }),
+              org.kind == .business else { return nil }
+        return org
+    }
+
+    /// Why no command can go to these records through Apple Business, or nil.
+    func appleCommandUnavailableReason(for reports: [DeviceReport]) -> String? {
+        guard isAppleManagedSelection(reports), appleCommandOrg(for: reports) == nil else { return nil }
+        let ids = Set(reports.compactMap { $0.mdm.value?.connectionID })
+        let names = ids.map { id in abmOrgs.first { $0.id == id }?.displayName ?? "an organization no longer configured" }.sorted()
+        if ids.count > 1 {
+            return "The selected devices are in \(names.formatted(.list(type: .and))). "
+                + "Commands through Apple Business work in one organization at a time, so narrow the selection to one of them."
+        }
+        guard let id = ids.first, let org = abmOrgs.first(where: { $0.id == id }) else {
+            return "The organization these devices were found in is no longer configured, so no command can be sent."
+        }
+        return org.kind == .school ? "Apple School Manager has no device commands." : nil
+    }
+
+    /// Why no command can be sent for this selection, or nil: the Apple
+    /// Business route's reason, else the MDM connection's.
+    func commandRouteUnavailableReason(for reports: [DeviceReport]) -> String? {
+        isAppleManagedSelection(reports) ? appleCommandUnavailableReason(for: reports) : mdmActionUnavailableReason(for: reports)
+    }
+
+    /// The product a command for these records goes through.
+    func commandProduct(for reports: [DeviceReport]) -> MDMCommand.Product {
+        isAppleManagedSelection(reports) ? .appleBusiness : (mdmActionConnection(for: reports)?.product ?? mdmProduct).commandProduct
+    }
+
+    /// Where the command goes, for "sent to N devices in …".
+    func commandPlaceLabel(for reports: [DeviceReport]) -> String {
+        if isAppleManagedSelection(reports) { return appleCommandOrg(for: reports)?.displayName ?? "Apple Business" }
+        return (mdmActionConnection(for: reports)?.product ?? mdmProduct).label
+    }
+
+    // MARK: Which commands
+
+    /// The commands the inspector and the Device menu offer for one record,
+    /// in order.
+    func commands(for report: DeviceReport) -> [MDMCommand] {
+        guard let info = report.mdm.value else { return [] }
+        if info.managedByApple {
+            // Apple Business only: Apple School Manager has no device commands
+            guard abmOrgs.first(where: { $0.id == info.connectionID })?.kind == .business else { return [] }
+            return MDMCommand.appleBusinessCommands(for: info.kind, family: report.abm.value?.device.productFamily,
+                                                    offersLock: AppleBusinessCommands.offersLock)
+        }
+        return MDMCommand.commands(for: info.kind, product: product(for: report))
+    }
+
+    /// Whether the command is offered for this record.
+    func offers(_ command: MDMCommand, for report: DeviceReport) -> Bool {
+        commands(for: report).contains(command)
+    }
+
+    /// Display order when a mixed selection is shown, with Apple Business's
+    /// commands where the switch allows them.
+    var commandsInDisplayOrder: [MDMCommand] {
+        MDMCommand.allInDisplayOrder
+    }
+
+    /// Why the command can't be sent for these records, or nil: the route,
+    /// the connection, a product without Lost Mode.
+    func commandUnavailableReason(_ command: MDMCommand, reports: [DeviceReport]) -> String? {
+        if let reason = commandRouteUnavailableReason(for: reports) { return reason }
+        if isAppleManagedSelection(reports) { return nil }
+        if command.isLostMode, let reason = (mdmActionConnection(for: reports)?.product ?? mdmProduct).lostModeUnavailableReason {
+            return reason
+        }
+        return unavailabilityReason(for: command, reports: reports)
+    }
+
+    /// Why this command would do nothing to this device, from what
+    /// Checkpoint knows of it, or nil. What it can't know beforehand the
+    /// device or Apple refuses, and the reason is shown then.
+    func commandInapplicability(_ command: MDMCommand, for report: DeviceReport) -> String? {
+        guard let info = report.mdm.value else { return nil }
+        let product: MDMCommand.Product = info.managedByApple ? .appleBusiness : product(for: report).commandProduct
+        if command == .clearPasscode, info.security?.passcodePresent == false {
+            return "This device has no passcode set."
+        }
+        if command.isLostMode || command.needsSupervision(on: product) {
+            if let family = report.abm.value?.device.productFamily, !MDMCommand.isPhoneOrPad(family), command.isLostMode {
+                return "Lost Mode is for iPhone and iPad."
+            }
+            if isSupervised(report) == false {
+                return command.isLostMode ? "Lost Mode needs a supervised device."
+                    : "\(command.title(on: product)) through Apple Business needs a supervised device."
+            }
+        }
+        switch (command, lostModeState(for: report)) {
+        case (.enableLostMode, true?): return "The device is already in Lost Mode."
+        case (.disableLostMode, false?), (.playLostModeSound, false?): return "The device isn’t in Lost Mode."
+        // Apple: Clear Passcode isn't for a device in Lost Mode (error 12078)
+        case (.clearPasscode, true?) where product == .appleBusiness: return MDMCommand.inLostModeMessage
+        default: break
+        }
+        if command == .lockComputer, product == .appleBusiness, appleManagedState(for: report)?.isLocked == true {
+            return "The Mac is already locked."
+        }
+        return nil
+    }
+
+    // MARK: What Checkpoint knows of the device
+
+    /// The built-in device's detail, kept from the inspector's read for this
+    /// session (memory only).
+    func appleManagedState(for report: DeviceReport) -> ABMManagedDeviceDetail? {
+        guard let info = report.mdm.value, info.managedByApple else { return nil }
+        return appleManagedStates[info.key]
+    }
+
+    /// In Lost Mode: Jamf Pro's mobile record, or Apple's built-in detail;
+    /// nil where Checkpoint doesn't know, never false.
+    func lostModeState(for report: DeviceReport) -> Bool? {
+        guard let info = report.mdm.value else { return nil }
+        return info.managedByApple ? appleManagedState(for: report)?.isInLostMode : info.lostModeEnabled
+    }
+
+    func isSupervised(_ report: DeviceReport) -> Bool? {
+        guard let info = report.mdm.value else { return nil }
+        return info.managedByApple ? appleManagedState(for: report)?.isSupervised : info.isSupervised
+    }
+
+    /// The selection as Apple Business targets: serial number, kind, and
+    /// supervision where the detail was read.
+    func appleCommandTargets(_ reports: [DeviceReport]) -> [MDMCommand.Target] {
+        reports.compactMap { report in
+            guard let info = report.mdm.value, info.managedByApple else { return nil }
+            return .appleBusiness(serial: report.serial, kind: info.kind.commandKind, supervised: isSupervised(report))
+        }
+    }
+
+    /// The organization or connection a command's confirmation is tied to,
+    /// when JTKit asks for one (every Apple Business command, Lost Mode).
+    func commandDestination(_ command: MDMCommand, reports: [DeviceReport]) -> MDMCommand.Destination? {
+        let product = commandProduct(for: reports)
+        guard command.needsDestination(on: product) else { return nil }
+        if product == .appleBusiness {
+            return appleCommandOrg(for: reports).flatMap { makeABMClient(for: $0) }?.commandDestination
+        }
+        return mdmActionConnection(for: reports).flatMap { makeJamfClient(for: $0) }?.commandDestination
+    }
+
+    // MARK: Sending through Apple Business
+
+    /// Sends the command through Apple Business and reads its status for up
+    /// to 30 seconds (JTKit). One Action entry; the outcome is kept for
+    /// Check Again; the devices' detail is read again by the inspector.
+    func sendAppleCommand(_ command: MDMCommand, reports: [DeviceReport],
+                          approval: MDMCommand.Confirmation.Approval?) async throws -> CommandReport {
+        if let reason = appleCommandUnavailableReason(for: reports) { throw ActionError(message: reason) }
+        guard let org = appleCommandOrg(for: reports) else {
+            throw ActionError(message: "None of the selected devices are in Apple Business’s device management.")
+        }
+        let title = command.title(on: .appleBusiness)
+        // Under tests no Apple Business command is sent: never a live command.
+        try guards(for: .apple(org)).commands.check(command,
+            "\(title) (Apple Business), \(Self.deviceCount(reports.map(\.serial)))")
+        guard let abm = makeABMClient(for: org) else {
+            throw ActionError(message: "No private key is saved for “\(org.displayName)”.")
+        }
+        let targets = appleCommandTargets(reports)
+        guard targets.contains(where: { command.applies(to: $0.kind, on: .appleBusiness) }) else {
+            throw ActionError(message: "\(title) doesn’t apply to any of the selected devices.")
+        }
+        let service = org.kind.activityService.label
+        let result: MDMCommand.Result
+        do {
+            result = try await abm.sendCommand(command, to: targets, approval: approval)
+        } catch where Stopping.isStop(error) {
+            let outcomes = targets.map { MDMCommand.DeviceOutcome(target: $0, outcome: .skipped(.stopped)) }
+            log.recordCommand(title, outcomes: outcomes, service: service, connection: org.displayName)
+            throw StoppedRun(sent: 0, notSent: outcomes.count)
+        } catch {
+            log.recordCommand(title, outcomes: targets.map { .init(target: $0, outcome: .failed(describe(error))) },
+                              failure: describe(error), service: service, connection: org.displayName)
+            throw error
+        }
+        log.recordCommand(title, outcomes: result.outcomes, warning: result.warning,
+                          service: service, connection: org.displayName)
+        keep(AppleCommandRecord(title: title, orgID: org.id, result: result), for: reports)
+        return try Self.appleCommandReport(title, result)
+    }
+
+    /// Reads the status of this device's last command once more; nothing is
+    /// sent. The new status is kept and said in the status bar.
+    func checkAppleCommandAgain(for report: DeviceReport) async throws -> String {
+        guard var record = lastAppleCommand(for: report),
+              let org = abmOrgs.first(where: { $0.id == record.orgID }), let abm = makeABMClient(for: org) else {
+            throw ActionError(message: "There is no command to check for \(report.serial).")
+        }
+        record.result = try await abm.checkAgain(record.result)
+        let serials = record.result.outcomes.map(\.target.serial)
+        for serial in serials { appleCommandRecords[Self.appleCommandKey(orgID: org.id, serial: serial)] = record }
+        // this device's detail is read again
+        if let key = report.mdm.value?.key { appleManagedStates[key] = nil }
+        appleDetailRevision += 1
+        let summary = record.result.statusSummary ?? ""
+        log.append(.action("Checked \(record.title) again: \(summary)", service: org.kind.activityService.label,
+                           connection: org.displayName, devices: serials))
+        return "\(record.title): \(record.line(for: report.serial).map { "\(report.serial): \($0)" } ?? summary)"
+    }
+
+    /// This device's last command through Apple Business in this session.
+    func lastAppleCommand(for report: DeviceReport) -> AppleCommandRecord? {
+        guard let info = report.mdm.value, info.managedByApple, let orgID = info.connectionID else { return nil }
+        return appleCommandRecords[Self.appleCommandKey(orgID: orgID, serial: report.serial)]
+    }
+
+    private func keep(_ record: AppleCommandRecord, for reports: [DeviceReport]) {
+        for item in record.result.outcomes where item.outcome.reachedDevice || item.outcome == .unconfirmed {
+            appleCommandRecords[Self.appleCommandKey(orgID: record.orgID, serial: item.target.serial)] = record
+        }
+        // only these devices' detail is read again
+        for report in reports { if let key = report.mdm.value?.key { appleManagedStates[key] = nil } }
+        appleDetailRevision += 1
+    }
+
+    nonisolated static func appleCommandKey(orgID: UUID, serial: String) -> String {
+        "\(orgID.uuidString)|\(serial.uppercased())"
+    }
+
+    /// The status bar's text for a command sent through Apple Business:
+    /// "Lock Computer: 2 acknowledged, 1 waiting for the device." and a line
+    /// for each device not acknowledged. Throws when a device failed, Apple
+    /// didn't accept it, or Apple didn't confirm the send; a stop says
+    /// "Stopped: n sent, m not sent." and never counts a sent device failed.
+    nonisolated static func appleCommandReport(_ title: String, _ result: MDMCommand.Result) throws -> CommandReport {
+        let summary = result.statusSummary.map { "\(title): \($0)" }
+        let lines = [summary, result.problems].compactMap { $0 }
+        if result.wasStopped || result.watchWasStopped {
+            let stopped = StoppedRun(sent: result.sent.count, notSent: result.stopped.count)
+            throw ActionError(message: ([stopped.errorDescription ?? ""] + lines).joined(separator: "\n"))
+        }
+        let failed = result.outcomes.contains { item in
+            switch item.outcome {
+            case .failed, .rejected, .unconfirmed, .notProcessed: true
+            default: false
+            }
+        }
+        if failed {
+            throw ActionError(message: lines.joined(separator: "\n"))
+        }
+        return CommandReport(sent: result.sent.count,
+                             message: lines.isEmpty ? "\(title): sent." : lines.joined(separator: "\n"))
+    }
+}

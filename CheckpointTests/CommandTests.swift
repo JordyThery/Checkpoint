@@ -138,19 +138,21 @@ struct CommandAvailabilityTests {
                 == [.lockComputer, .restartComputer, .shutDownComputer, .renewProfile, .redeployFramework,
                     .wipeComputer, .blankPush, .unmanage])
         #expect(MDMCommand.commands(for: .mobileDevice, product: .jamfPro)
-                == [.updateInventory, .lockMobile, .clearPasscode, .restartMobile, .shutDownMobile,
-                    .wipeMobile, .unmanage, .blankPush, .renewProfile])
+                == [.updateInventory, .lockMobile, .clearPasscode, .enableLostMode, .playLostModeSound, .disableLostMode,
+                    .restartMobile, .shutDownMobile, .wipeMobile, .unmanage, .blankPush, .renewProfile])
         #expect(MDMCommand.commands(for: .computer, product: .jamfSchool)
                 == [.updateInventory, .restartMobile, .wipeComputer, .unmanage])
         #expect(MDMCommand.commands(for: .mobileDevice, product: .jamfSchool)
-                == [.updateInventory, .restartMobile, .wipeMobile, .unmanage])
+                == [.updateInventory, .enableLostMode, .playLostModeSound, .disableLostMode, .restartMobile,
+                    .wipeMobile, .unmanage])
         #expect(MDMCommand.commands(for: .computer, product: .intune)
                 == [.updateInventory, .restartMobile, .shutDownMobile, .wipeComputer, .unmanage])
         #expect(MDMCommand.commands(for: .mobileDevice, product: .intune)
-                == [.updateInventory, .lockMobile, .clearPasscode, .restartMobile, .shutDownMobile,
-                    .wipeMobile, .unmanage])
+                == [.updateInventory, .lockMobile, .clearPasscode, .enableLostMode, .playLostModeSound, .disableLostMode,
+                    .restartMobile, .shutDownMobile, .wipeMobile, .unmanage])
         #expect(MDMCommand.allInDisplayOrder
-                == [.updateInventory, .lockComputer, .lockMobile, .clearPasscode, .restartComputer, .restartMobile,
+                == [.updateInventory, .lockComputer, .lockMobile, .clearPasscode,
+                    .enableLostMode, .playLostModeSound, .disableLostMode, .restartComputer, .restartMobile,
                     .shutDownComputer, .shutDownMobile, .renewProfile, .redeployFramework, .blankPush, .unmanage,
                     .wipeComputer, .wipeMobile])
     }
@@ -179,10 +181,10 @@ struct CommandAvailabilityTests {
         }
     }
 
-    @Test("Wipe, lock and Remove MDM Profile have a destructive button")
+    @Test("Wipe, lock, Enable Lost Mode and Remove MDM Profile have a destructive button")
     func destructive() {
         let destructive = Set(MDMCommand.allInDisplayOrder.filter(\.isDestructive))
-        #expect(destructive == [.wipeComputer, .wipeMobile, .lockComputer, .lockMobile, .unmanage])
+        #expect(destructive == [.wipeComputer, .wipeMobile, .lockComputer, .lockMobile, .enableLostMode, .unmanage])
     }
 
     @Test("Titles and consequences, as the dialogs show them")

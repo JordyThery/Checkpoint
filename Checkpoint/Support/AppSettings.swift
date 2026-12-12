@@ -47,7 +47,7 @@ nonisolated enum MDMProduct: String, Codable, CaseIterable, Identifiable, Sendab
                         .mdmProfileExpiry, .fileVault, .passcodeState, .softwareUpdate,
                         .declarations, .recoverySecrets, .deviceLink, .deviceGroups,
                         .enrollmentProfileName, .complianceOnDemand, .assetTag, .managementState,
-                        .setupState, .lockdownMode, .returnToService]
+                        .setupState, .lockdownMode, .returnToService, .lostMode]
         // Jamf School and Intune report no Setup Assistant state, Lockdown
         // Mode or Return to Service, so those rows and columns are hidden.
         case .jamfSchool: [.locations, .passcodeOnDemand, .deviceLink, .deviceGroups,
@@ -216,6 +216,10 @@ nonisolated struct MDMCapabilities: OptionSet, Sendable {
     /// Whether Return to Service is on. Jamf Pro only (11.32 and later), with
     /// the lookup, for iPhone and iPad.
     static let returnToService = MDMCapabilities(rawValue: 1 << 24)
+    /// Lost Mode: the state with the lookup (iPhone and iPad) and the three
+    /// commands. Jamf Pro only; Jamf School's API has none, and Intune's is
+    /// Graph beta only (`MDMProduct.lostModeUnavailableReason`).
+    static let lostMode = MDMCapabilities(rawValue: 1 << 25)
 }
 
 /// How a connection authenticates. The three cases are Jamf's; another

@@ -154,6 +154,13 @@ extension MDMCommand {
     /// School. Remove MDM Profile is Intune's retire, shown as "Retire
     /// Device" (JTKit's `title(on:)`).
     ///
+    /// Lost Mode (2.13.0): Jamf Pro sends it to supervised iPhones and
+    /// iPads (Classic API, "Send Mobile Device Lost Mode Command"). Jamf
+    /// School and Intune list it dimmed, with
+    /// `MDMProduct.lostModeUnavailableReason`: Jamf School's API has none,
+    /// and enabling it is in Graph beta only. Apple Business's built-in
+    /// device management has its own list (`appleBusinessCommands`).
+    ///
     /// Adding or removing a command means a row in the privileges table in
     /// `docs/permissions.md` and in the README's Permissions tables (checked by
     /// `ReadmePermissionsTests`), and one in `docs/platform-api.md` if the
@@ -164,21 +171,25 @@ extension MDMCommand {
             [.lockComputer, .restartComputer, .shutDownComputer, .renewProfile, .redeployFramework, .wipeComputer,
              .blankPush, .unmanage]
         case (.jamfPro, .mobileDevice):
-            [.updateInventory, .lockMobile, .clearPasscode, .restartMobile, .shutDownMobile, .wipeMobile, .unmanage, .blankPush, .renewProfile]
+            [.updateInventory, .lockMobile, .clearPasscode, .enableLostMode, .playLostModeSound, .disableLostMode,
+             .restartMobile, .shutDownMobile, .wipeMobile, .unmanage, .blankPush, .renewProfile]
         case (.jamfSchool, .computer):
             [.updateInventory, .restartMobile, .wipeComputer, .unmanage]
+        // Lost Mode is listed, dimmed with `lostModeUnavailableReason`
         case (.jamfSchool, .mobileDevice):
-            [.updateInventory, .restartMobile, .wipeMobile, .unmanage]
+            [.updateInventory, .enableLostMode, .playLostModeSound, .disableLostMode, .restartMobile, .wipeMobile, .unmanage]
         case (.intune, .computer):
             [.updateInventory, .restartMobile, .shutDownMobile, .wipeComputer, .unmanage]
         case (.intune, .mobileDevice):
-            [.updateInventory, .lockMobile, .clearPasscode, .restartMobile, .shutDownMobile, .wipeMobile, .unmanage]
+            [.updateInventory, .lockMobile, .clearPasscode, .enableLostMode, .playLostModeSound, .disableLostMode,
+             .restartMobile, .shutDownMobile, .wipeMobile, .unmanage]
         }
     }
 
     /// Display order when a mixed selection is shown.
     static let allInDisplayOrder: [MDMCommand] = [
         .updateInventory, .lockComputer, .lockMobile, .clearPasscode,
+        .enableLostMode, .playLostModeSound, .disableLostMode,
         .restartComputer, .restartMobile, .shutDownComputer, .shutDownMobile, .renewProfile, .redeployFramework, .blankPush,
         .unmanage, .wipeComputer, .wipeMobile,
     ]
@@ -482,8 +493,9 @@ final class LookupModel {
         return server
     }
 
-    /// Every demo device's serial, for "Sample Serials".
-    static let demoSerials = DemoWorld.devices.map(\.serial)
+    /// Every demo device's serial, for "Sample Serials": Contoso's 42, and
+    /// the 3 in its built-in device management (2.13.0).
+    static let demoSerials = (DemoWorld.devices + DemoWorld.builtInDevices).map(\.serial)
 
     /// The Apple organizations in use: the saved ones, or the demo's.
     var abmOrgs: [ABMConfig] { demo.isOn ? Self.demoOrgs : settings.abmOrgs }
@@ -514,15 +526,32 @@ final class LookupModel {
     /// didn't say.
     @ObservationIgnored var activationLockReads: [String: (lock: ABMActivationLock?, at: Date)] = [:]
 
+    /// Apple's built-in detail of each device read in this session (Lost
+    /// Mode, lock, supervision), for the commands' dimming. Memory only.
+    var appleManagedStates: [RecordKey: ABMManagedDeviceDetail] = [:]
+    /// The last command through Apple Business per device, for Check Again
+    /// (`appleCommandKey`). Memory only.
+    var appleCommandRecords: [String: AppleCommandRecord] = [:]
+    /// Raised after a command through Apple Business, so the inspector reads
+    /// the device's detail again.
+    var appleDetailRevision = 0
+
     /// What a demo connection's client uses instead of the Keychain and the
     /// network; nil for a saved connection, which never gets one.
     private func demoSource(for record: CheckpointConnection) -> DemoSource? {
-        record.connection.isDemo ? demo.source(for: record.connection) : nil
+        guard record.connection.isDemo else { return nil }
+        // Contoso's built-in device management (JTKit 1.17.0, opt-in): a
+        // Mac, an iPad and an iPhone that take commands through Apple
+        // Business. Added once; commands change them until Checkpoint quits.
+        if case .apple(let org) = record, org.kind == .business {
+            demo.appleBusinessServer.addBuiltInDeviceManagement()
+        }
+        return demo.source(for: record.connection)
     }
 
     /// The guards for one connection: none for a demo connection, whose
     /// requests reach the in-app demo servers only.
-    private func guards(for record: CheckpointConnection) -> UnderTestGuards {
+    func guards(for record: CheckpointConnection) -> UnderTestGuards {
         guard demoSource(for: record) == nil else { return .off }
         // under the live switch, commands only through a connection whose role lists test devices
         guard case .mdm(let server) = record else { return underTest.forConnection(receivesCommands: false) }
@@ -1215,7 +1244,7 @@ final class LookupModel {
             return "None of the selected devices have an MDM record."
         }
         if records.allSatisfy(\.managedByApple) {
-            return "These devices are enrolled in Apple’s built-in device management, which takes no MDM commands. The Apple actions above still apply."
+            return "These devices are in Apple’s built-in device management: there is no MDM record to change. Its commands go through Apple Business."
         }
         let names = Set(reports.compactMap { sourceName(for: $0.mdm.value) }).sorted()
         return "The selected records are on \(names.formatted(.list(type: .and))). "
@@ -2051,7 +2080,9 @@ final class LookupModel {
         guard let info = report.mdm.value, info.managedByApple,
               let abmInfo = report.abm.value,
               let abm = clientForOrg(of: abmInfo) else { return nil }
-        return try await abm.appleManagedDeviceDetails(id: info.recordID)
+        let detail = try await abm.appleManagedDeviceDetails(id: info.recordID)
+        appleManagedStates[info.key] = detail
+        return detail
     }
 
     /// The client for the organization a device was found in, falling back to
@@ -2678,11 +2709,24 @@ final class LookupModel {
     /// receive it, which don't and why. What the confirmation shows
     /// before anything is sent, and what the Action entry names afterwards.
     struct CommandPlan {
-        let connection: MDMConnection
+        /// The MDM connection it goes through; nil when it goes through
+        /// Apple Business (`org`).
+        let connection: MDMConnection?
+        /// The Apple Business organization of built-in managed records.
+        var org: ABMConfig? = nil
         let targets: [MDMCommand.Target]
         let plan: MDMCommand.Plan
         /// Selected devices with no record on the connection.
         let withoutRecord: Int
+
+        var product: MDMCommand.Product {
+            connection?.product.commandProduct ?? .appleBusiness
+        }
+
+        /// What the confirmation names: the connection or the organization.
+        var placeName: String? {
+            connection?.displayName ?? org?.displayName
+        }
     }
 
     /// The selection as command targets: every device with a record.
@@ -2690,13 +2734,21 @@ final class LookupModel {
         reports.compactMap { report in
             report.mdm.value.map {
                 MDMCommand.Target(serial: report.serial, recordID: $0.recordID, kind: $0.kind.commandKind,
-                                  udid: $0.udid, managementID: $0.managementID)
+                                  udid: $0.udid, managementID: $0.managementID, supervised: $0.isSupervised)
             }
         }
     }
 
-    /// Nil when the selection gives no single connection to send through.
+    /// Nil when the selection gives no single connection or organization
+    /// to send through.
     func commandPlan(_ command: MDMCommand, reports: [DeviceReport]) -> CommandPlan? {
+        if isAppleManagedSelection(reports) {
+            guard let org = appleCommandOrg(for: reports) else { return nil }
+            let targets = appleCommandTargets(reports)
+            return CommandPlan(connection: nil, org: org, targets: targets,
+                               plan: command.plan(for: targets, on: .appleBusiness),
+                               withoutRecord: reports.count - targets.count)
+        }
         guard mdmActionUnavailableReason(for: reports) == nil,
               let connection = mdmActionConnection(for: reports) else { return nil }
         let targets = commandTargets(reports)
@@ -2706,23 +2758,27 @@ final class LookupModel {
                            withoutRecord: reports.count - targets.count)
     }
 
-    /// The confirmation for a command, by JTKit's rules: the connection named
-    /// when it can't be undone, the number typed from two devices, a PIN
-    /// twice, and why fewer devices than selected receive it.
+    /// The confirmation for a command, by JTKit's rules: the connection or
+    /// organization named when it can't be undone (and for Apple Business's
+    /// Lock and Enable Lost Mode), the number typed from two devices, a PIN
+    /// twice, and why fewer devices than selected receive it. Tied to its
+    /// destination when JTKit asks for one, so it can't be used elsewhere or twice.
     ///
     /// - Parameter notifyingUser: Restart Computer asks the Mac's user
     ///   instead of restarting at once; the message says so.
     func commandConfirmation(_ command: MDMCommand, reports: [DeviceReport],
                              notifyingUser: Bool = false) -> MDMCommand.Confirmation? {
         guard let planned = commandPlan(command, reports: reports) else { return nil }
-        let product = planned.connection.product
         var confirmation = MDMCommand.Confirmation(
-            command, plan: planned.plan, on: product.commandProduct,
-            connectionName: planned.connection.displayName,
+            command, plan: planned.plan, on: planned.product,
+            connectionName: planned.placeName,
             extra: planned.withoutRecord > 0 ? [.noRecord: planned.withoutRecord] : [:],
-            notifyingUser: notifyingUser)
-        confirmation.message = command.message(for: product, notifyingUser: confirmation.notifiesUser)
-        confirmation.asksPINTwice = command.needsPIN(product: product)
+            notifyingUser: notifyingUser,
+            destination: commandDestination(command, reports: reports))
+        if let product = planned.connection?.product {
+            confirmation.message = command.message(for: product, notifyingUser: confirmation.notifiesUser)
+            confirmation.asksPINTwice = command.needsPIN(product: product)
+        }
         return confirmation
     }
 
@@ -2739,6 +2795,37 @@ final class LookupModel {
     @discardableResult
     func sendCommand(_ command: MDMCommand, reports: [DeviceReport],
                      approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) async throws -> Int {
+        try await runCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser).sent
+    }
+
+    /// As `sendCommand`, with Apple Business's status for the status bar.
+    /// Records in Apple's built-in device management go through Apple
+    /// Business (`sendAppleCommand`); every other record through its MDM
+    /// connection.
+    func runCommand(_ command: MDMCommand, reports: [DeviceReport],
+                    approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool = false) async throws -> CommandReport {
+        if isAppleManagedSelection(reports) {
+            return try await sendAppleCommand(command, reports: reports, approval: approval)
+        }
+        let sent = try await sendMDMCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser)
+        if command.isLostMode { forgetLostModeState(of: reports) }
+        return CommandReport(sent: sent, message: nil)
+    }
+
+    /// After a Lost Mode command the record's Lost Mode value is out of date:
+    /// unknown until the device is looked up again, so no Lost Mode command
+    /// is dimmed by it.
+    private func forgetLostModeState(of sentTo: [DeviceReport]) {
+        let keys = Set(sentTo.compactMap { $0.mdm.value?.key })
+        for index in reports.indices {
+            guard case .found(var info) = reports[index].mdm, keys.contains(info.key) else { continue }
+            info.lostModeEnabled = nil
+            reports[index].mdm = .found(info)
+        }
+    }
+
+    private func sendMDMCommand(_ command: MDMCommand, reports: [DeviceReport],
+                                approval: MDMCommand.Confirmation.Approval?, notifyingUser: Bool) async throws -> Int {
         // The connection the records are on, not the one the toolbar shows:
         // actions follow the records.
         if let reason = mdmActionUnavailableReason(for: reports) {
@@ -2759,7 +2846,7 @@ final class LookupModel {
         }
         // Fail before doing any work, so a command the connection cannot carry
         // never gets as far as a confirmation prompt.
-        if let reason = unavailabilityReason(for: command, reports: reports) {
+        if let reason = commandUnavailableReason(command, reports: reports) {
             throw ActionError(message: reason)
         }
         let targets = commandTargets(reports)
@@ -2863,6 +2950,7 @@ final class LookupModel {
             // Apple's limit for every real organization; only a demo one goes without.
             rateLimit: ABM.rateLimit(for: connection),
             writeGuard: guards(for: .apple(config)).appleWrites,
+            commandGuard: guards(for: .apple(config)).commands,
             waits: waits
         )
         abmClients[config.id] = (config, client)
@@ -3965,6 +4053,7 @@ final class LookupModel {
                 awaitingConfiguration: record.awaitingConfiguration,
                 lockdownModeEnabled: record.lockdownModeEnabled,
                 returnToServiceEnabled: record.returnToServiceEnabled,
+                lostModeEnabled: record.lostModeEnabled,
                 prestageReadError: target.mobileScopeError
             ))
         }

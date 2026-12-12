@@ -250,5 +250,9 @@ extension MDMCommand.Confirmation {
     /// has to be typed, or Restart Computer offers to ask the Mac's user.
     /// A wipe always opens it too, for the devices' Activation Lock, which
     /// fills in while it is open.
-    var opensSheet: Bool { needsTyping || command?.canNotifyUser == true || command?.isWipe == true }
+    var opensSheet: Bool {
+        needsTyping || command?.canNotifyUser == true || command?.isWipe == true
+            // Lock's and Lost Mode's message and phone number (2.13.0)
+            || (command.flatMap { command in product.map { command.takesMessage(on: $0) } } ?? false)
+    }
 }

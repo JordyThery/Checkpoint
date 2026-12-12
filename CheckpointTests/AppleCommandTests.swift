@@ -1,0 +1,441 @@
+import CryptoKit
+import Foundation
+import JTKit
+import JTKitTestSupport
+import Testing
+@testable import Checkpoint
+
+// 2.13.0: device commands through Apple Business's built-in device
+// management, and Lost Mode on Jamf Pro. Every test has its own fake Apple
+// or Jamf Pro; nothing reaches a real organization. Under-tests refusals
+// write to a log of their own, never to the one the release check reads.
+
+// MARK: - Fixtures
+
+private func created(_ id: String = "EXEC1", accepted: Int = 1, rejected: Int = 0) -> MockResponse {
+    .json(201, #"{"data":{"type":"mdmCommandExecutions","id":"\#(id)","attributes":{"commandType":"X","channel":"DEVICE","devicesAccepted":\#(accepted),"devicesRejected":\#(rejected)}}}"#)
+}
+
+/// Apple's status: (serial, status word, error code).
+private func status(_ devices: [(String, String, Int?)], id: String = "EXEC1") -> MockResponse {
+    let items = devices.map { serial, word, code -> String in
+        let chain = code.map { #","errorChain":[{"localizedDescription":"Refused.","errorCode":\#($0),"errorDomain":"MCMDMErrorDomain"}]"# } ?? ""
+        return #"{"serialNumber":"\#(serial)","status":"\#(word)"\#(chain)}"#
+    }
+    let pending = devices.filter { $0.1 == "Pending" }.count
+    return .json(200, #"{"data":{"type":"mdmCommandExecutions","id":"\#(id)","attributes":{"statusSummary":{"total":\#(devices.count),"pending":\#(pending),"acknowledged":0,"error":0},"perDeviceStatus":[\#(items.joined(separator: ","))]}}}"#)
+}
+
+private func isSend(_ request: RecordedRequest) -> Bool {
+    request.method == "POST" && request.path == "/v1/mdmCommandExecutions"
+}
+
+/// A fake Apple Business: `send` answers the command, `read` its status.
+private func appleCommandServer(send: @escaping @Sendable (RecordedRequest) -> MockResponse = { _ in created() },
+                           read: @escaping @Sendable (RecordedRequest) -> MockResponse = { _ in status([]) }) -> MockServer {
+    appleServer { request in
+        if isSend(request) { return send(request) }
+        if request.method == "GET", request.path.hasPrefix("/v1/mdmCommandExecutions/") { return read(request) }
+        return nil
+    }
+}
+
+@MainActor
+private func temporaryLog() -> TestRun.AttemptLog {
+    TestRun.AttemptLog(fileURL: TestSettings.folder.appending(path: "attempts-\(UUID().uuidString).jsonl"))
+}
+
+/// Checkpoint with the saved Apple organizations (a key each) and the fake Apple.
+@MainActor
+private struct AppleCommandRig {
+    let server: MockServer
+    let model: LookupModel
+    let log = ActivityLog()
+    let time = VirtualClock()
+
+    init(_ server: MockServer, underTest: UnderTestGuards = .off, clock: ABMClock? = nil) {
+        self.server = server
+        let fixture = Fixture()
+        for id in [SavedData.businessID, SavedData.schoolID] {
+            fixture.secrets.setSecret(P256.Signing.PrivateKey().pemRepresentation, for: "abm.\(id.uuidString)")
+        }
+        model = LookupModel(settings: fixture.settings(), log: log, session: server.session,
+                            abmClock: clock ?? time.clock, underTest: underTest)
+    }
+
+    var sends: [RecordedRequest] { server.requests.filter(isSend) }
+    var actions: [ActivityLogEntry] { log.entries.filter { $0.category == "Action" } }
+
+    /// A device in Apple's built-in device management of `org`.
+    static func managed(_ serial: String, family: String = "Mac", org: UUID = SavedData.businessID) throws -> DeviceReport {
+        let json = #"{"serialNumber":"\#(serial)","deviceModel":"Device","productFamily":"\#(family)","status":"ASSIGNED"}"#
+        let device = try JSONDecoder().decode(ABMDevice.self, from: Data(json.utf8))
+        var report = DeviceReport(serial: serial)
+        report.abm = .found(ABMInfo(device: device, orgID: org, orgName: "Org", mdmServerID: "BUILTIN", mdmServerName: nil,
+                                    coverage: []))
+        report.mdm = .found(ManagedDeviceInfo(recordID: "R-\(serial)", connectionID: org, managedByApple: true,
+                                              kind: family == "Mac" ? .computer : .mobileDevice))
+        return report
+    }
+
+    /// Confirmed as in the app: the number typed, and the text typed.
+    func approve(_ command: MDMCommand, _ reports: [DeviceReport],
+                 parameters: MDMCommand.Parameters = .init()) throws -> MDMCommand.Confirmation.Approval {
+        let confirmation = try #require(model.commandConfirmation(command, reports: reports))
+        return try confirmation.approve(typedCount: confirmation.typedCount.map(String.init) ?? "", parameters: parameters)
+    }
+
+    /// The status bar's message, or the error's.
+    func send(_ command: MDMCommand, _ reports: [DeviceReport], parameters: MDMCommand.Parameters = .init(),
+              approval: MDMCommand.Confirmation.Approval?? = nil) async -> String {
+        do {
+            let given = try approval ?? approve(command, reports, parameters: parameters)
+            return try await model.runCommand(command, reports: reports, approval: given).message ?? "no message"
+        } catch {
+            return describe(error)
+        }
+    }
+}
+
+// MARK: - Which commands
+
+@Suite("Apple Business: which commands")
+@MainActor
+struct AppleCommandOfferTests {
+
+    @Test("Per kind of device, in order, the erase last; never the secret-setting commands")
+    func offered() {
+        #expect(MDMCommand.appleBusinessCommands(for: .computer, family: "Mac", offersLock: true) == [.lockComputer, .wipeComputer])
+        for family in ["iPhone", "iPad"] {
+            #expect(MDMCommand.appleBusinessCommands(for: .mobileDevice, family: family, offersLock: true)
+                    == [.clearPasscode, .enableLostMode, .playLostModeSound, .disableLostMode, .wipeMobile])
+        }
+        for family in ["AppleTV", "Watch", "Vision", nil] {
+            #expect(MDMCommand.appleBusinessCommands(for: .mobileDevice, family: family, offersLock: true) == [.wipeMobile])
+        }
+    }
+
+    @Test("Lock's switch: off, Lock Computer is left out and nothing else changes")
+    func lockSwitch() throws {
+        #expect(AppleBusinessCommands.offersLock, "on until the hand check says otherwise")
+        #expect(MDMCommand.appleBusinessCommands(for: .computer, family: "Mac", offersLock: false) == [.wipeComputer])
+        #expect(MDMCommand.appleBusinessCommands(for: .mobileDevice, family: "iPhone", offersLock: false)
+                == MDMCommand.appleBusinessCommands(for: .mobileDevice, family: "iPhone", offersLock: true))
+        let rig = AppleCommandRig(appleCommandServer())
+        #expect(rig.model.commands(for: try AppleCommandRig.managed("TESTMAC0001")) == [.lockComputer, .wipeComputer])
+    }
+
+    @Test("Through Apple Business: one organization, from the record; Apple School Manager has none")
+    func oneOrganization() throws {
+        let rig = AppleCommandRig(appleCommandServer())
+        let model = rig.model
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        #expect(model.isAppleManagedSelection([mac]))
+        #expect(model.appleCommandOrg(for: [mac])?.id == SavedData.businessID)
+        #expect(model.commandProduct(for: [mac]) == .appleBusiness)
+
+        let school = try AppleCommandRig.managed("TESTMAC0002", org: SavedData.schoolID)
+        #expect(model.commands(for: school).isEmpty)
+        #expect(model.commandRouteUnavailableReason(for: [school]) == "Apple School Manager has no device commands.")
+
+        let two = model.commandRouteUnavailableReason(for: [mac, school])
+        #expect(two?.contains("one organization at a time") == true)
+        // never the toolbar's choice: a mixed selection gives no route
+        #expect(model.commandConfirmation(.wipeComputer, reports: [mac, school]) == nil)
+        // with a Jamf Pro record: not one route
+        #expect(!model.isAppleManagedSelection([mac, Devices.mac()]))
+        #expect(model.commandRouteUnavailableReason(for: [mac, Devices.mac()]) != nil)
+    }
+
+    @Test("Confirmations: names the organization; Lock and Wipe ask the number from two; Enable Lost Mode doesn't")
+    func confirmations() throws {
+        let rig = AppleCommandRig(appleCommandServer())
+        let macs = try ["TESTMAC0001", "TESTMAC0002"].map { try AppleCommandRig.managed($0) }
+        let lock = try #require(rig.model.commandConfirmation(.lockComputer, reports: macs))
+        #expect(lock.connectionLine != nil && lock.typedCount == 2 && lock.isDestructive && lock.opensSheet)
+        let one = try #require(rig.model.commandConfirmation(.wipeComputer, reports: [macs[0]]))
+        #expect(one.connectionLine != nil && one.typedCount == nil && one.title == "Wipe Computer — TESTMAC0001")
+        let phones = try ["TESTPHONE01", "TESTPHONE02"].map { try AppleCommandRig.managed($0, family: "iPhone") }
+        let lost = try #require(rig.model.commandConfirmation(.enableLostMode, reports: phones))
+        #expect(lost.connectionLine != nil && lost.typedCount == nil && lost.opensSheet)
+        #expect(lost.problem() == "Enter a message, a phone number or both.")
+        #expect(lost.problem(parameters: .init(phoneNumber: "+1 555 0100")) == nil)
+        let sound = try #require(rig.model.commandConfirmation(.playLostModeSound, reports: phones))
+        #expect(!sound.opensSheet, "a plain dialog")
+        // the buttons the demo smoke tests press
+        #expect(lock.actionTitle == "Lock Computer" && lost.actionTitle == "Enable Lost Mode")
+        let disable = try #require(rig.model.commandConfirmation(.disableLostMode, reports: [phones[0]]))
+        #expect(disable.actionTitle == "Disable Lost Mode" && !disable.opensSheet)
+        let wipe = try #require(rig.model.commandConfirmation(.wipeMobile, reports: [phones[0]]))
+        #expect(wipe.opensSheet && MDMCommand.wipeMobile.title(on: .appleBusiness) == "Wipe Device")
+    }
+}
+
+// MARK: - Sending
+
+@Suite("Apple Business: sending a command")
+@MainActor
+struct AppleCommandSendTests {
+
+    @Test("Lock Computer: the request, Apple's status in the status bar, the Action entry, Check Again")
+    func lock() async throws {
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", "Acknowledged", nil)]) }))
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let message = await rig.send(.lockComputer, [mac], parameters: .init(message: "Return to IT", phoneNumber: "+1 555 0100"))
+        #expect(message == "Lock Computer: 1 acknowledged.")
+        let send = try #require(rig.sends.first)
+        let attributes = try #require((body(send)?["data"] as? NSDictionary)?["attributes"] as? NSDictionary)
+        #expect(attributes["commandType"] as? String == "DEVICE_LOCK")
+        #expect(attributes["channel"] as? String == "DEVICE")
+        #expect((attributes["targets"] as? [NSDictionary])?.first?["serialNumber"] as? String == "TESTMAC0001")
+        #expect((attributes["commandParam"] as? NSDictionary)?["message"] as? String == "Return to IT")
+        // the text shown on the device is never in the log
+        for entry in rig.log.entries {
+            let text = [entry.detail, entry.note ?? "", entry.request?.requestBody ?? ""].joined()
+            #expect(!text.contains("Return to IT") && !text.contains("555 0100"), Comment(rawValue: entry.operation))
+        }
+        #expect(rig.actions.last?.detail == "Sent Lock Computer to 1 device")
+        #expect(rig.model.lastAppleCommand(for: mac)?.line(for: "TESTMAC0001") == "acknowledged.")
+        let again = try await rig.model.checkAppleCommandAgain(for: mac)
+        #expect(again.hasPrefix("Lock Computer: TESTMAC0001: "))
+        #expect(rig.sends.count == 1, "Check Again sends nothing")
+    }
+
+    @Test("A device that doesn't answer is waiting for the device: a warning, never a failure")
+    func waiting() async throws {
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", "Pending", nil)]) }))
+        let message = await rig.send(.wipeComputer, [try AppleCommandRig.managed("TESTMAC0001")])
+        #expect(message.hasPrefix("Wipe Computer: 1 waiting for the device."))
+        #expect(rig.actions.last?.isFailure == false)
+    }
+
+    @Test("Never sent without the confirmation's approval, for another organization, another count, or twice")
+    func approvals() async throws {
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", "Acknowledged", nil)]) }))
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let other = try AppleCommandRig.managed("TESTMAC0002")
+        #expect(await rig.send(.wipeComputer, [mac], approval: .some(nil)).contains("Nothing was sent"))
+        let approval = try rig.approve(.wipeComputer, [mac])
+        let count = await rig.send(.wipeComputer, [mac, other], approval: approval)
+        #expect(count == "The confirmation was for 1 device, not 2 devices. Nothing was sent.")
+        let lock = try rig.approve(.lockComputer, [mac])
+        #expect(await rig.send(.wipeComputer, [mac], approval: lock).contains("Nothing was sent"))
+        #expect(rig.sends.isEmpty)
+        let once = try rig.approve(.wipeComputer, [mac])
+        #expect(await rig.send(.wipeComputer, [mac], approval: once) == "Wipe Computer: 1 acknowledged.")
+        #expect(await rig.send(.wipeComputer, [mac], approval: once).contains("Nothing was sent"))
+        #expect(rig.sends.count == 1, "the same approval sends once")
+
+        // an approval made for another organization's client is refused by this one
+        let foreign = AppleCommandRig(appleCommandServer())
+        let foreignApproval = try foreign.approve(.wipeComputer, [try AppleCommandRig.managed("TESTMAC0001")])
+        let target = MDMCommand.Target.appleBusiness(serial: "TESTMAC0001", kind: .computer)
+        let pem = P256.Signing.PrivateKey().pemRepresentation
+        let otherServer = appleCommandServer()
+        let client = ABMClient(clientID: "BUSINESSAPI.other", keyID: "key-9", privateKey: { pem }, session: otherServer.session)
+        await #expect(throws: (any Error).self) {
+            _ = try await client.sendCommand(.wipeComputer, to: [target], approval: foreignApproval)
+        }
+        #expect(otherServer.requests.filter(isSend).isEmpty)
+    }
+
+    @Test("More than 100 devices go in groups of 100, one execution each")
+    func groups() async throws {
+        let rig = AppleCommandRig(appleCommandServer(send: { request in
+            let count = ((body(request)?["data"] as? NSDictionary)?["attributes"] as? NSDictionary)?["targets"] as? [Any]
+            return created(count?.count == 100 ? "EXEC1" : "EXEC2", accepted: count?.count ?? 0)
+        }))
+        let macs = try (1...150).map { try AppleCommandRig.managed(String(format: "TESTMAC%04d", $0)) }
+        _ = await rig.send(.wipeComputer, macs)
+        let sizes = rig.sends.compactMap { ((body($0)?["data"] as? NSDictionary)?["attributes"] as? NSDictionary)?["targets"] as? [Any] }
+            .map(\.count)
+        #expect(sizes == [100, 50])
+    }
+
+    @Test("After a server error the command is never sent again; Apple Business didn't confirm it")
+    func serverError() async throws {
+        let rig = AppleCommandRig(appleCommandServer(send: { _ in AppleFixtures.error(500, title: "Internal Server Error") }))
+        let message = await rig.send(.wipeComputer, [try AppleCommandRig.managed("TESTMAC0001")])
+        #expect(message.contains(MDMCommand.unconfirmedMessage))
+        #expect(rig.sends.count == 1)
+        #expect(rig.actions.last?.isFailure == false, "a warning: it may have been sent")
+    }
+
+    @Test("A 403 names the permission; nothing is repeated")
+    func forbidden() async throws {
+        let rig = AppleCommandRig(appleCommandServer(send: { _ in AppleFixtures.error(403, title: "Forbidden") }))
+        let message = await rig.send(.lockComputer, [try AppleCommandRig.managed("TESTMAC0001")])
+        #expect(message.contains("View and manage devices using built-in device management"))
+        #expect(rig.sends.count == 1)
+    }
+
+    @Test("A device in Lost Mode (error 12078) is said plainly")
+    func lostModeError() async throws {
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTPHONE01", "Error", 12078)]) }))
+        let message = await rig.send(.clearPasscode, [try AppleCommandRig.managed("TESTPHONE01", family: "iPhone")])
+        #expect(message.contains(MDMCommand.inLostModeMessage))
+    }
+
+    @Test("Stopped while the status is read: sent, never failed, and said as a stop")
+    func stopWhileWatching() async throws {
+        // Stop is pressed once the command is sent: the first wait for its status ends the watch.
+        let server = appleCommandServer()
+        let virtual = VirtualClock().clock
+        let rig = AppleCommandRig(server, clock: ABMClock(now: virtual.now, sleep: { _ in
+            if server.requests.contains(where: isSend) { throw CancellationError() }
+        }))
+        let message = await rig.send(.lockComputer, [try AppleCommandRig.managed("TESTMAC0001")])
+        #expect(message.hasPrefix("Stopped: 1 sent, 0 not sent."))
+        #expect(rig.sends.count == 1)
+        #expect(rig.actions.last?.isFailure == false)
+    }
+
+    @Test("Enable Lost Mode carries the message, phone number and footnote; Lost Mode's state dims the others")
+    func lostMode() async throws {
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTPHONE01", "Acknowledged", nil)]) }))
+        let phone = try AppleCommandRig.managed("TESTPHONE01", family: "iPhone")
+        let message = await rig.send(.enableLostMode, [phone],
+                                     parameters: .init(message: "Lost", phoneNumber: "+1 555 0100", footnote: "Contoso IT"))
+        #expect(message == "Enable Lost Mode: 1 acknowledged.")
+        let param = ((body(try #require(rig.sends.first))?["data"] as? NSDictionary)?["attributes"] as? NSDictionary)?["commandParam"] as? NSDictionary
+        #expect(param == ["message": "Lost", "phoneNumber": "+1 555 0100", "footnote": "Contoso IT"])
+
+        let key = try #require(phone.mdm.value?.key)
+        rig.model.appleManagedStates[key] = ABMManagedDeviceDetail(lostModeStatus: "ENABLED", isSupervised: true)
+        #expect(rig.model.lostModeState(for: phone) == true)
+        #expect(rig.model.commandInapplicability(.enableLostMode, for: phone) == "The device is already in Lost Mode.")
+        #expect(rig.model.commandInapplicability(.clearPasscode, for: phone) == MDMCommand.inLostModeMessage)
+        #expect(rig.model.commandInapplicability(.disableLostMode, for: phone) == nil)
+        rig.model.appleManagedStates[key] = ABMManagedDeviceDetail(lostModeStatus: "DISABLED", isSupervised: false)
+        #expect(rig.model.commandInapplicability(.disableLostMode, for: phone) == "Lost Mode needs a supervised device.")
+        rig.model.appleManagedStates[key] = ABMManagedDeviceDetail(lostModeStatus: "DISABLED", isSupervised: true)
+        #expect(rig.model.commandInapplicability(.playLostModeSound, for: phone) == "The device isn’t in Lost Mode.")
+        rig.model.appleManagedStates[key] = nil
+        #expect(rig.model.lostModeState(for: phone) == nil, "unknown, never off")
+        #expect(rig.model.commandInapplicability(.disableLostMode, for: phone) == nil, "offered when unknown")
+    }
+
+    @Test("The Wipe confirmation gets the Activation Lock check, as on every product")
+    func wipeActivationLock() throws {
+        let rig = AppleCommandRig(appleCommandServer())
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let confirmation = try #require(rig.model.commandConfirmation(.wipeComputer, reports: [mac]))
+        #expect(rig.model.typedConfirmation(.wipeComputer, confirmation, reports: [mac]).activationLock != nil)
+        let lock = try #require(rig.model.commandConfirmation(.lockComputer, reports: [mac]))
+        #expect(rig.model.typedConfirmation(.lockComputer, lock, reports: [mac]).activationLock == nil)
+    }
+}
+
+// MARK: - Under tests
+
+@Suite("Apple Business and Lost Mode under tests")
+@MainActor
+struct AppleCommandUnderTestTests {
+
+    private func activeGuards(_ log: TestRun.AttemptLog) -> UnderTestGuards {
+        let on = ActionGuard(isActive: true, log: log)
+        return UnderTestGuards(commands: on, appleWrites: on, secretReads: on, recordWrites: on)
+    }
+
+    @Test("Every Apple Business command is refused before anything is sent, and recorded",
+          arguments: [(MDMCommand.lockComputer, "Mac"), (.wipeComputer, "Mac"), (.clearPasscode, "iPhone"),
+                      (.enableLostMode, "iPhone"), (.playLostModeSound, "iPhone"), (.disableLostMode, "iPad"),
+                      (.wipeMobile, "iPad")])
+    func appleRefused(command: MDMCommand, family: String) async throws {
+        let log = temporaryLog()
+        let rig = AppleCommandRig(appleCommandServer(), underTest: activeGuards(log))
+        let report = try AppleCommandRig.managed("TESTDEV0001", family: family)
+        let message = await rig.send(command, [report], parameters: .init(message: "Lost"))
+        #expect(message == UnderTest.refusal)
+        #expect(rig.server.requests.isEmpty, "nothing reaches Apple, not even the sign-in")
+        #expect(log.attempts().map(\.what) == ["\(command.title(on: .appleBusiness)) (Apple Business), 1 device"])
+    }
+
+    @Test("Checkpoint's Apple client refuses a command itself too")
+    func clientRefuses() async throws {
+        let log = temporaryLog()
+        let server = appleCommandServer()
+        let pem = P256.Signing.PrivateKey().pemRepresentation
+        let client = ABMClient(clientID: "BUSINESSAPI.abc", keyID: "key-1", privateKey: { pem },
+                               session: server.session, commandGuard: ActionGuard(isActive: true, log: log))
+        let target = MDMCommand.Target.appleBusiness(serial: "TESTMAC0001", kind: .computer)
+        await #expect(throws: TestRun.Refusal.self) { _ = try await client.sendCommand(.wipeComputer, to: [target], approval: nil) }
+        #expect(server.requests.isEmpty)
+        #expect(log.attempts().count == 1)
+    }
+
+    @Test("Every Lost Mode command on Jamf Pro is refused before anything is sent",
+          arguments: [MDMCommand.enableLostMode, .playLostModeSound, .disableLostMode])
+    func jamfLostModeRefused(command: MDMCommand) async throws {
+        let log = temporaryLog()
+        let harness = CommandHarness(underTest: activeGuards(log))
+        let message = await harness.send(command, [Devices.mobile()])
+        #expect(message == UnderTest.refusal)
+        #expect(harness.sent.isEmpty)
+        #expect(log.attempts().count == 1)
+    }
+
+    @Test("No Apple Business command or Lost Mode is a live command")
+    func neverLive() {
+        for command in [MDMCommand.enableLostMode, .disableLostMode, .playLostModeSound, .lockComputer, .wipeComputer, .clearPasscode] {
+            #expect(!UnderTest.liveCommands.contains(command))
+        }
+    }
+}
+
+// MARK: - Jamf Pro Lost Mode
+
+@Suite("Lost Mode on Jamf Pro, Jamf School and Intune")
+@MainActor
+struct LostModeTests {
+
+    @Test("Jamf Pro: Enable, Play Sound and Disable through the Classic API, tied to the connection",
+          arguments: [SavedData.proClientID, SavedData.platformID])
+    func jamfPro(connection: UUID) async throws {
+        let harness = CommandHarness()
+        let iPad = Devices.mobile(on: connection)
+        let confirmation = try #require(harness.model.commandConfirmation(.enableLostMode, reports: [iPad]))
+        #expect(confirmation.connectionLine != nil && confirmation.destination != nil)
+        let approval = try confirmation.approve(parameters: .init(message: "Return to the front desk"))
+        _ = try await harness.model.sendCommand(.enableLostMode, reports: [iPad], approval: approval)
+        let enable = try #require(harness.sent.last)
+        #expect(enable.path.hasSuffix("mobiledevicecommands/command"))
+        #expect(enable.bodyString.contains("<command>EnableLostMode</command>"))
+        #expect(enable.bodyString.contains("Return to the front desk"))
+        #expect(await harness.send(.playLostModeSound, [iPad]) == nil)
+        #expect(harness.sent.last?.path.contains("PlayLostModeSound") == true)
+        #expect(await harness.send(.disableLostMode, [iPad]) == nil)
+        #expect(harness.sent.last?.path.contains("DisableLostMode") == true)
+        #expect(MDMCommand.enableLostMode.privilege(for: .mobileDevice).rawValue == "Send Mobile Device Lost Mode Command")
+    }
+
+    @Test("An unsupervised iPad is dimmed and skipped; the state comes from Jamf Pro's record")
+    func supervisionAndState() async throws {
+        let harness = CommandHarness()
+        var iPad = Devices.mobile()
+        guard case .found(var info) = iPad.mdm else { Issue.record("no record"); return }
+        info.isSupervised = false
+        info.lostModeEnabled = true
+        iPad.mdm = .found(info)
+        #expect(harness.model.commandInapplicability(.disableLostMode, for: iPad) == "Lost Mode needs a supervised device.")
+        #expect(harness.model.lostModeState(for: iPad) == true)
+        let confirmation = try #require(harness.model.commandConfirmation(.disableLostMode, reports: [iPad]))
+        #expect(confirmation.isRefused, "no supervised device receives it")
+        info.isSupervised = true
+        info.lostModeEnabled = nil
+        iPad.mdm = .found(info)
+        #expect(harness.model.commandInapplicability(.disableLostMode, for: iPad) == nil, "unknown: offered")
+    }
+
+    @Test("Jamf School and Intune list Lost Mode dimmed, with the reason, and never send it",
+          arguments: [(SavedData.schoolServerID, "Jamf School’s API has no Lost Mode."),
+                      (SavedData.intuneID, "Enabling Lost Mode is in Microsoft Graph beta only; Checkpoint uses v1.0.")])
+    func notAvailable(connection: UUID, reason: String) async throws {
+        let harness = CommandHarness()
+        let iPad = Devices.mobile(on: connection)
+        #expect(harness.model.offers(.enableLostMode, for: iPad))
+        #expect(harness.model.commandUnavailableReason(.enableLostMode, reports: [iPad]) == reason)
+        #expect(await harness.send(.disableLostMode, [iPad]) == reason)
+        #expect(harness.sent.isEmpty)
+    }
+}

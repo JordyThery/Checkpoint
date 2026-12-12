@@ -92,6 +92,7 @@ Checkpoint reads and changes devices only with the permissions you grant it. The
 |---|---|---|
 | API account with the Device Enrollment Manager role or higher (Apple Business; API accounts carried over from Apple Business Manager or Apple Business Essentials have the custom role Device API Manager, whose permissions can be edited in Apple Business) | **Required.** Test Connection, looking devices up with their device management service, Activation Lock, AppleCare coverage, device history and Apple Device Management state; assigning, unassigning, releasing and migrating devices | `GET v1/orgDevices`, `POST v1/orgDeviceActivities` |
 | API account, which asks for no role (Apple School Manager) | **Required.** The same in Apple School Manager, without device history, Apple Device Management and releasing devices | `GET v1/orgDevices`, `POST v1/orgDeviceActivities` |
+| View and manage devices using built-in device management (Apple Business; to confirm) | Optional. Lock Computer, Clear Passcode, Lost Mode and Wipe for devices in Apple Device Management | `POST v1/mdmCommandExecutions`, `GET v1/mdmCommandExecutions/{id}` |
 
 ### Jamf Pro
 
@@ -133,6 +134,7 @@ Checkpoint reads and changes devices only with the permissions you grant it. The
 | Read Computer Check-In | Optional. Redeploy Jamf Framework, with the row above | `POST api/v1/jamf-management-framework/redeploy/{id}` |
 | Send Mobile Device Remote Lock Command | Optional. Lock Device | `POST api/v2/mdm/commands` |
 | Send Mobile Device Remove Passcode Command | Optional. Clear Passcode | `POST api/v2/mdm/commands` |
+| Send Mobile Device Lost Mode Command | Optional. Enable Lost Mode, Play Lost Mode Sound and Disable Lost Mode | `POST JSSResource/mobiledevicecommands/command` (Enable Lost Mode), `POST …/command/DisableLostMode/id/{id}`, `POST …/command/PlayLostModeSound/id/{id}` |
 | Send Mobile Device Restart Device Command | Optional. Restart Device | `POST api/v2/mdm/commands` |
 | Send Mobile Device Shut Down Command | Optional. Shut Down Device | `POST api/v2/mdm/commands` |
 | Send Mobile Device Remote Wipe Command | Optional. Wipe Device | `POST api/v2/mobile-devices/{id}/erase` |
@@ -160,7 +162,7 @@ Checkpoint reads and changes devices only with the permissions you grant it. The
 | Devices — Update (`devices:update`) | Optional. Changing a device’s asset tag or site | `PATCH pro/v4/computers-inventory-detail/{id}`, `PATCH pro/v2/mobile-devices/{id}` |
 | Device actions — Execute (`device-actions:execute`) | Optional. Restart, Shut Down, Clear Passcode, Send Blank Push and Redeploy Jamf Framework | `POST pro/v2/mdm/commands`, `POST device-actions/v1/devices/{id}/restart` |
 | Device check-in configuration — Read (`computer-check-in:read`) | Optional. Redeploy Jamf Framework, with Device actions | `POST pro/v1/jamf-management-framework/redeploy/{id}` |
-| Destructive device actions — Execute (`destructive-device-actions:execute`) | Optional. Lock, Wipe, Remove MDM Profile, Update Inventory and deleting a record | `POST pro/v4/computers-inventory/{id}/erase`, `DELETE pro/v4/computers-inventory/{id}` |
+| Destructive device actions — Execute (`destructive-device-actions:execute`) | Optional. Lock, Wipe, Remove MDM Profile, Update Inventory, Lost Mode and deleting a record | `POST pro/v4/computers-inventory/{id}/erase`, `DELETE pro/v4/computers-inventory/{id}` |
 | FileVault recovery key — Read (`disk-encryption-recovery-key:read`) | Optional. Viewing a FileVault recovery key | `GET pro/v4/computers-inventory/{id}/filevault` |
 | Recovery lock password — Read (`recovery-lock:read`) | Optional. Viewing a Recovery Lock password | `GET pro/v4/computers-inventory/{id}/view-recovery-lock-password` |
 | Device lock PIN — Read (`computer-device-lock-pin:read`) | Optional. Viewing a Mac’s device lock PIN | `GET pro/v4/computers-inventory/{id}/view-device-lock-pin` |

@@ -99,6 +99,9 @@ struct ManagedDeviceInfo: Sendable {
     var awaitingConfiguration: Bool?
     var lockdownModeEnabled: Bool?
     var returnToServiceEnabled: Bool?
+    /// Jamf Pro mobile devices (2.13.0): in Lost Mode; nil when Jamf doesn't
+    /// say, which is unknown, never off. The location is never read.
+    var lostModeEnabled: Bool?
     /// Jamf Pro: why the PreStage scope couldn't be read. The PreStage is
     /// then unknown, never "None".
     var prestageReadError: String?

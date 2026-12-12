@@ -18,6 +18,8 @@ Choose the service when adding the organization in Checkpoint: it selects the ho
 
 Activation Lock state and AppleCare coverage need no privilege beyond the API account itself.
 
+**Device commands through Apple Business** (Lock Computer, Clear Passcode, Lost Mode and Wipe for devices in its built-in device management) need the permission **View and manage devices using built-in device management** (to confirm: Apple’s documentation names the permission, and it is still to be checked on a real organization). Without it, Apple refuses the command and Checkpoint names the permission. Apple School Manager has no device commands.
+
 **Apple School Manager can’t release devices from the organization.** It defines no such activity, so Checkpoint dims Release for those organizations. Assign, unassign and the three migration actions all work.
 
 Each organization needs its own API account. You need the Client ID, the Key ID, and the private key downloaded with the account: paste it in Settings › Connections, or import its file (any text file holding it, such as the `.pem`).
@@ -93,6 +95,7 @@ Each command needs the privilege in the table. Lock, Restart, Shut Down and Clea
 | Clear Passcode | Send Mobile Device Remove Passcode Command |
 | Restart Device | Send Mobile Device Restart Device Command |
 | Shut Down Device | Send Mobile Device Shut Down Command |
+| Enable Lost Mode, Play Lost Mode Sound, Disable Lost Mode | Send Mobile Device Lost Mode Command |
 | Update Inventory | Send Inventory Requests to Mobile Devices |
 | Renew MDM Profile | Send Command to Renew MDM Profile |
 | Send Blank Push | View MDM command information in Jamf Pro API; Send Declarative Management Command for the entry in the device’s management history |

@@ -60,6 +60,8 @@ Graph throttles per application per tenant. A throttled request is retried after
 
 Every action answers `204 No Content`, which means Intune accepted it — not that the device has acted on it. Intune records the outcome separately as a device action result, and the console can take a while to show it; Checkpoint doesn’t poll for it. A command that Checkpoint reports as sent and that never visibly happens is a matter for the device and the console, not for the request.
 
+**Lost Mode isn’t available for Intune.** Graph v1.0 has no action to enable Lost Mode; it exists only in Graph’s beta endpoint, and Checkpoint uses v1.0. The three Lost Mode commands are listed, dimmed, with that reason, and nothing is sent.
+
 ## Deleting versus retiring
 
 These are two different things in Intune, and Checkpoint keeps them apart:
