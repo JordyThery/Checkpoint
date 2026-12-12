@@ -84,7 +84,7 @@ If a call, rule or text is missing, extend JTKit instead of adding another copy 
 - Activation Lock status fails with a server error for an internal-only lock state: show "Unknown", not "Disabled".
 - Empty identifier arrays (IMEI, MEID, MACs) mean absent.
 - `GET v1/orgDevices` takes `filter[serialNumber]` (Apple Business API 2.7, Apple School Manager API 1.8). Below the 15-device threshold a lookup reads its devices 50 to a request with it (JTKit's `ABM.Client.devices(serials:)`, which falls back to one serial at a time when Apple refuses or ignores the filter); assignment and AppleCare stay per device. Checked live by the release check's Apple lookups, not by hand.
-- Built-in device management (`APPLE_MDM`), Apple Business only: `mdmDevices` has no filters (read whole, match locally) and is read-only; detail is addressed by the list's resource ID, not the serial; FileVault and firewall read false on iPads, so those rows are Mac-only. The documented `deviceCount` field is rejected (from notes, not verified in code).
+- Built-in device management (`APPLE_MDM`), Apple Business only: `mdmDevices` is read whole and matched locally (Apple Business API 2.9 added filters by serial number, enrollment type and supervision; Checkpoint doesn't use them yet); its devices take commands only through `mdmCommandExecutions` (2.13.0); detail is addressed by the list's resource ID, not the serial; FileVault and firewall read false on iPads, so those rows are Mac-only. The documented `deviceCount` field is rejected (from notes, not verified in code).
 - Audit events: Apple Business only; start and end timestamps are required, ISO 8601 only. Histories can be short.
 
 ### Jamf Pro (direct and Platform API gateway)
