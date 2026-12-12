@@ -305,4 +305,69 @@ final class DemoSmokeUITests: JTKitUITestCase {
         XCTAssertTrue(ask.waitForExistence(timeout: 10), "Opening many records didn't ask first")
         tap(dialogButton("Cancel"))
     }
+
+    // MARK: Apple Business's built-in device management (2.13.0)
+
+    /// JTKit's three demo devices in Apple's built-in device management:
+    /// a Mac that answers, an iPad that never answers, an iPhone in Lost
+    /// Mode that answers.
+    private let builtInMac = "ZZDEMOM43MQ", builtInIPhone = "ZZDEMOP45TT"
+
+    /// The confirmation sheet's own action button (not the inspector's).
+    private func sheetButton(_ title: String) -> XCUIElement {
+        app.sheets.firstMatch.buttons.matching(NSPredicate(format: "title == %@ OR label == %@", title, title)).firstMatch
+    }
+
+    /// Lock Computer on the demo Mac through the sheet: Apple Business's
+    /// status (acknowledged) in the status bar and the inspector.
+    func test19AppleLockComputer() {
+        lookUp([builtInMac])
+        select(builtInMac)
+        XCTAssertTrue(any("Device Commands").waitForExistence(timeout: 20), "The inspector has no Device Commands")
+        tap(app.buttons["Lock Computer…"].firstMatch, timeout: 20)
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Lock Computer opened no sheet")
+        XCTAssertTrue(anyContaining("Contoso (Demo)").waitForExistence(timeout: 10), "The sheet doesn't name the organization")
+        tap(sheetButton("Lock Computer"))
+        XCTAssertTrue(anyContaining("Lock Computer: 1 acknowledged").waitForExistence(timeout: 60),
+                      "The status bar doesn't show Apple's status")
+        XCTAssertTrue(any("Check Again").waitForExistence(timeout: 20), "The inspector doesn't keep the last command")
+    }
+
+    /// Disable Lost Mode on the demo iPhone (in Lost Mode), then Enable it
+    /// again with a message: both acknowledged.
+    func test20AppleLostMode() {
+        lookUp([builtInIPhone])
+        select(builtInIPhone)
+        XCTAssertTrue(any("Lost Mode").waitForExistence(timeout: 20), "The inspector doesn't show Lost Mode")
+        tap(app.buttons["Disable Lost Mode"].firstMatch, timeout: 20)
+        tap(dialogButton("Disable Lost Mode"), timeout: 10)
+        XCTAssertTrue(anyContaining("Disable Lost Mode: 1 acknowledged").waitForExistence(timeout: 60),
+                      "Disable Lost Mode wasn't acknowledged")
+        let enable = app.buttons["Enable Lost Mode…"].firstMatch
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: enable)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 30), .completed, "Enable Lost Mode stayed dimmed")
+        tap(enable)
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Enable Lost Mode opened no sheet")
+        type("Found? Call Contoso IT.", into: sheet.textFields["Message"].firstMatch)
+        tap(sheetButton("Enable Lost Mode"))
+        XCTAssertTrue(anyContaining("Enable Lost Mode: 1 acknowledged").waitForExistence(timeout: 60),
+                      "Enable Lost Mode wasn't acknowledged")
+    }
+
+    /// Wipe Device on the demo iPhone: the sheet warns that Activation Lock
+    /// is enabled; Cancel sends nothing.
+    func test21AppleWipeActivationLockCancelled() {
+        lookUp([builtInIPhone])
+        select(builtInIPhone)
+        tap(app.buttons["Wipe Device…"].firstMatch, timeout: 20)
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Wipe Device opened no sheet")
+        XCTAssertTrue(anyContaining("Activation Lock is enabled").waitForExistence(timeout: 30),
+                      "The Wipe confirmation doesn't warn about Activation Lock")
+        tap(sheet.buttons["Cancel"].firstMatch)
+        XCTAssertFalse(sheet.waitForExistence(timeout: 3), "The sheet didn't close")
+        XCTAssertFalse(anyContaining("Wipe Device:").waitForExistence(timeout: 3), "A wipe was sent after Cancel")
+    }
 }
