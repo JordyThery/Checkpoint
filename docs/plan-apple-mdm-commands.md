@@ -1,8 +1,8 @@
-# Plan: commands for Apple Business’s built-in device management
+# Plan: device commands through Apple Business, Lost Mode and the Activation Lock warning
 
 A plan, not a description of the app. No code is written yet, and nothing here is in a release. It is a file of its own because [Features](features.md) describes the release it ships with; the user pages change together with the code.
 
-Status: waiting for Jordy’s decisions (last section). Written 2026-12-12 against Apple Business API 2.9.
+Status: decided by Jordy on 2026-12-12 (last section); being built for Checkpoint 2.13.0, on JTKit’s and Checkpoint’s branches `apple-mdm-commands`. Nothing ships before Jordy’s hand check. Written 2026-12-12 against Apple Business API 2.9.
 
 ## What Apple’s pages state
 
@@ -70,11 +70,11 @@ The order follows Checkpoint’s other products: the erase comes last.
 
 | Command | Apple’s type | Consequence text (draft) | Button | Names the organization | Typed number | PIN |
 | --- | --- | --- | --- | --- | --- | --- |
-| Lock Computer | `DEVICE_LOCK` | “The Mac will lock the next time Apple Business reaches it. Apple sets the unlock PIN: find it in Apple Business.” (second sentence only once the hand check confirms it) | Red | Always | From 2 devices | None: Apple’s request has no PIN field |
+| Lock Computer | `DEVICE_LOCK` | “The Mac will lock the next time Apple Business reaches it.” Where the unlock PIN is found is added once the hand check shows it | Red | Always | From 2 devices | None: Apple’s request has no PIN field |
 | Clear Passcode | `CLEAR_PASSCODE` | “The device passcode will be removed.” (JTKit’s existing text) | Normal | No | No | None |
 | Wipe Computer, Wipe Device | `ERASE_DEVICE` | “All data on the Mac will be erased, and Apple Business no longer manages it. This can’t be undone.” (“device” for the others) | Red | Always | From 2 devices | None |
 
-- **Typed confirmation** follows JTKit’s rule for every app: a command that can’t be undone always names where it goes, also for one device, and from two devices asks to type their number. Erase is such a command. Lock is treated the same on Apple Business, because the admin doesn’t choose the PIN there (decision 3).
+- **Typed confirmation** follows JTKit’s rule for every app: a command that can’t be undone always names where it goes, also for one device, and from two devices asks to type their number. Erase is such a command. Lock is treated the same on Apple Business, because the admin doesn’t choose the PIN there (decision 3). Lock ships only if the hand check shows where the unlock PIN is: one switch in Checkpoint (`AppleBusinessCommands.offersLock`) leaves it out of every menu, the inspector and the bulk actions.
 - **Confirmed means exactly that:** the approval is for one command, on Apple Business, for a number of devices. Another count is refused: “The confirmation was for 5 devices, not 9. Nothing was sent.”
 - **Lock’s optional message and phone number** are two optional fields in the confirmation sheet, not stored.
 - **Erase options** (keep the data plan, disallow proximity setup) aren’t offered: Checkpoint sends a plain erase.
@@ -83,14 +83,42 @@ The order follows Checkpoint’s other products: the erase comes last.
 
 Not in the first version:
 
-- **Lost Mode** (turn on, turn off, play sound): new to Checkpoint on every product, so it is a parity question first (Jamf Pro has it and Checkpoint doesn’t offer it). Proposed as the next step (decision 1).
 - **Set Recovery Lock, Set Firmware Password, Rotate FileVault Key:** not proposed. Each sets or changes a secret. Checkpoint shows secrets and never sets one; Apple doesn’t state `keyType` or where a rotated key is kept; and a mistyped Recovery Lock password locks an admin out of recovery. They go on the watchlist.
 - **Lock for Apple Vision Pro:** left out until one can be checked by hand.
 
+## Lost Mode (Apple Business and Jamf Pro)
+
+Decided by Jordy: in the same version, for supervised iPhones and iPads only.
+
+| Command | Apple Business | Jamf Pro (direct and Platform API) | Jamf School | Intune |
+| --- | --- | --- | --- | --- |
+| Enable Lost Mode (message, phone number, footnote) | `ENABLE_LOST_MODE` | Classic API `mobiledevicecommands`, `EnableLostMode` | Not available: Jamf School’s API has no Lost Mode | Not available: enabling Lost Mode is in Graph beta only, and Checkpoint uses v1.0 |
+| Disable Lost Mode | `DISABLE_LOST_MODE` | `DisableLostMode` | Not available (same reason) | Not available (same reason) |
+| Play Lost Mode Sound | `PLAY_LOST_MODE_SOUND` | `PlayLostModeSound` | Not available (same reason) | Not available (same reason) |
+
+- The reasons for Jamf School and Intune live in `MDMCapabilities`, like every missing capability.
+- **Enable Lost Mode** asks for a message, a phone number or both (Apple requires one of them), and an optional footnote, in the confirmation sheet. None is stored; in the activity log they are masked.
+- **Only supervised iPhones and iPads.** An unsupervised or other device is dimmed with the reason. Disable and Play Sound are offered only for a device Checkpoint knows is in Lost Mode, or whose state it doesn’t know.
+- **Confirmation:** Enable Lost Mode locks the device for its user, so it is red and names the connection or organization; it can be undone (Disable Lost Mode), so no typed number, as for Lock. Disable and Play Sound take the plain dialog.
+- **Location is never read or shown.** Apple’s and Jamf’s location reads aren’t called; no field for it is decoded.
+- **Lost Mode state** is shown where Checkpoint has it: Jamf Pro’s mobile device record (its Lost Mode status), and Apple Business’s built-in device detail when Apple gives it. Elsewhere it isn’t shown (not shown as off).
+- **Error 12078:** when a device refuses a command because it is in Lost Mode, Checkpoint says “The device is in Lost Mode. Disable Lost Mode first.”, on every product that passes the device’s error back.
+- Jamf Pro privilege: “Send Mobile Device Lost Mode Command”, from JTKit’s list of Jamf Pro 11.33.1 privileges. Jamf’s “View Mobile Device Lost Mode Location” is never asked for: location isn’t read.
+
+## Activation Lock warning on every Wipe
+
+Decided by Jordy, for every product (Jamf Pro, Jamf School, Intune and Apple Business):
+
+- The Wipe confirmation shows each device’s Activation Lock status, read from Apple, whichever product sends the wipe.
+- When it is on, the confirmation warns plainly: the device stays locked to that Apple Account after the wipe, and someone has to sign in with it or remove the lock.
+- A device in no added Apple organization, or whose status Apple doesn’t give, shows “Unknown”, never “Off”.
+- For many devices, the statuses are read with JTKit’s Apple pacing, and any not read yet show “Unknown”; the confirmation never waits for them.
+- Clearing Activation Lock stays as CLAUDE.md says: only through Apple’s API, which doesn’t offer it. Checkpoint doesn’t offer to clear it.
+
 ## Role and permission
 
-- `docs/permissions.md` will say: device commands need an Apple Business API account whose role has **View and manage devices using built-in device management**. The Device Enrollment Manager role doesn’t have it by default; add the permission to the role, or use a role that has it. Everything else Checkpoint does keeps working without it.
-- This sentence is written only after the hand check confirms the permission (point 2). Until then the plan treats it as likely.
+- `docs/permissions.md` says, marked “to confirm” until the hand check: device commands need an Apple Business API account whose role has **View and manage devices using built-in device management**. The Device Enrollment Manager role doesn’t have it by default; add the permission to the role, or use a role that has it. Everything else Checkpoint does keeps working without it.
+- The “to confirm” mark is removed only after the hand check confirms the permission (point 2).
 - **Without the permission**, Apple most likely refuses reading the built-in service’s devices as well. Then the device never shows as Apple Device Management and no command is offered: the feature is absent, not broken, as with every optional permission. To be confirmed by hand.
 - **When Apple refuses a command with 403**, nothing was sent and nothing is repeated. Checkpoint says: “Apple Business refused the command: the API account isn’t allowed to send device commands. Add “View and manage devices using built-in device management” to its role in Apple Business.” The same sentence in the status bar, the inspector and the activity log.
 - Apple’s API has no way to ask what an account may do, so Checkpoint can’t dim the commands beforehand.
@@ -142,7 +170,8 @@ Not in the first version:
 - Add a small built-in service to Contoso (Demo): a Mac, an iPad and an iPhone, opt-in per app as with Contoso Europe, so every other app’s Demo Mode stays as it is.
 - The demo server answers the device list and detail, the send and the status. It behaves as Apple documents: at most 100 serials, unknown serials rejected, a device in Lost Mode answers error 12078, a locked Mac refuses a second lock. A device first reads as pending and then acknowledged, and one sample device never answers, so “waiting for the device” is visible. Lock and Erase change the demo device’s state until Checkpoint quits.
 - Apple School Manager’s demo server answers 404, as Apple would.
-- One demo smoke test sends Lock Computer in Demo Mode. Nothing leaves the Mac.
+- Lost Mode in the demo servers: the demo Apple Business devices and the Jamf Pro demo iPads carry a Lost Mode state; Enable, Disable and Play Sound change it until Checkpoint quits, and a device in Lost Mode refuses other commands with error 12078.
+- Demo smoke tests send the new commands in Demo Mode. Nothing leaves the Mac.
 
 **Docs, in the same commit as the code**
 
@@ -172,8 +201,11 @@ So these are checked by hand, by Jordy, with the built app and a real Apple Busi
 | 5 | Mac switched on. Check Again | Acknowledged. The inspector reads Locked. Unlock the Mac |
 | 6 | Clear Passcode on the iPhone or iPad | Acknowledged; the passcode is gone |
 | 7 | Clear Passcode again, with no passcode set | The device’s error is shown as Apple wrote it |
-| 8 | Wipe Device on the iPhone or iPad | The confirmation names the organization. Acknowledged; the device erases |
-| 9 | Wipe Computer on the Mac, last | The same. Afterwards: does the Mac still show in Apple Device Management (point 10)? |
+| 8 | Wipe Device on the iPhone or iPad (after the Lost Mode steps, see the hand-check guide) | The confirmation names the organization and shows the Activation Lock status. Acknowledged; the device erases |
+| 9 | Enable Lost Mode on the iPhone or iPad (Apple Business), then Play Lost Mode Sound, then Disable | The device shows the message; it plays the sound; Lost Mode ends. What Checkpoint shows as its Lost Mode state |
+| 10 | Any command while it is in Lost Mode | Refused with “The device is in Lost Mode.” (error 12078) |
+| 11 | The same three on the supervised iPad in jamf-test-a (Jamf Pro) | The same; the privilege refusal with a role that lacks it |
+| 12 | Wipe Computer on the Mac, last | The confirmation names the organization and shows the Activation Lock status. Afterwards: does the Mac still show in Apple Device Management (point 10)? |
 
 After each step, the activity log shows the request and Apple’s answer; steps 2 to 5 give the real status words (point 6).
 
@@ -181,7 +213,7 @@ Not checked by hand, and why: the typed number needs two spare devices of the sa
 
 ## What goes where
 
-**JTKit** (a minor release; every app is built before tagging)
+**JTKit** (a minor release, 1.17.0; on its branch until the hand check; every app is built before tagging)
 
 - **Apple client** (`ABM/`): sending a command execution and reading one, the short status watch on the existing poller, groups of 100, serial numbers checked before they go into a request, Apple Business only (refused before sending for Apple School Manager).
 - **Requests:** the body for each offered command, `channel` `DEVICE`, Lock’s message and phone number. Message and phone number are masked in the activity log.
@@ -202,14 +234,16 @@ Not checked by hand, and why: the typed number needs two spare devices of the sa
 - Reading the device’s detail again after a command.
 - Its docs, README table, watchlist, changelog, the demo smoke test, and listing the new demo devices among its demo connections.
 
-**Order of work:** JTKit first, released; then Checkpoint on it (it also moves from JTKit 1.15.0 to the current version); the hand check before Checkpoint’s release. A new feature: Checkpoint’s next minor version.
+**Order of work** (decided 2026-12-12): the Activation Lock warning in Checkpoint first, with the reads it already has; then JTKit’s part on its branch `apple-mdm-commands` (pushed, not tagged); then Checkpoint’s commands and Lost Mode against the local JTKit in Apps.xcworkspace; the release gate; Jordy’s hand check. After it: the changes from his notes, the release check again, JTKit’s tag and release, then Checkpoint’s merge, tag (2.13.0) and release. Checkpoint moves to JTKit 1.16.0 on the branch, and to the new JTKit once it is tagged.
 
-## Decisions for Jordy
+## Jordy’s decisions (2026-12-12)
 
-1. **Which commands in the first version.** Recommended: Lock Computer (Mac), Clear Passcode (iPhone, iPad) and Wipe (every device). Lost Mode as the next step, decided together with Jamf Pro’s Lost Mode. Never: Set Recovery Lock, Set Firmware Password, Rotate FileVault Key.
-2. **“Wipe” or “Erase”.** Apple says Erase; Checkpoint says Wipe Computer and Wipe Device on every product. Recommended: keep Wipe, one name for one thing across the app, with the consequence text saying “erased”.
-3. **Lock on Apple Business.** Apple’s request takes no PIN, so the admin doesn’t hold one as on Jamf Pro. Recommended: always name the organization and ask for the number from two devices, and ship Lock only if step 2 of the hand check shows where the unlock PIN is. If it can’t be found, Lock is dropped.
-4. **Typing for a single device.** JTKit’s rule asks for the number from two devices; one device gets a confirmation naming the serial number and the organization. Recommended: keep that rule, the same in every app. The stricter option, typing for one device too, would be a JTKit rule change for all apps and products.
-5. **How long Checkpoint reads the status.** Recommended: up to 30 seconds, then “waiting for the device”, with Check Again in the inspector for this session. A longer watch spends Apple’s per-minute limit and still can’t outwait a device that is off.
-6. **Devices for the hand check.** Recommended: a spare Mac and a spare iPhone or iPad, and a command that wasn’t checked by hand doesn’t ship. With only a Mac, the first version is Lock Computer and Wipe Computer.
-7. **Demo Mode.** Recommended: three new Contoso devices in built-in device management (a Mac, an iPad, an iPhone), opt-in in JTKit so only Checkpoint shows them. Checkpoint’s sample serials go from 42 to 45, and the Demo Mode text and screenshots move with it.
+1. **Commands:** Lock Computer (Mac), Clear Passcode (supervised iPhone, iPad) and Wipe (every device), for Apple Business’s built-in device management. Never the three commands that set a secret (Set Recovery Lock, Set Firmware Password, Rotate FileVault Key). Lost Mode is added in the same version (see “Lost Mode”).
+2. **Wipe**, as on every other product; the consequence text says “erased”.
+3. **Lock** ships only if the hand check shows where the unlock PIN is. It is built so one switch leaves it out.
+4. **Typed confirmation:** JTKit’s rule unchanged (the number from two devices; one device names the serial and the organization).
+5. **Status:** read for up to 30 seconds, then “waiting for the device”, with Check Again in the inspector for this session.
+6. **Hand-check devices:** Jordy adds a spare Apple silicon Mac and a spare supervised iPhone or iPad with a passcode to the built-in device management. A command that fails the hand check doesn’t ship.
+7. **Demo Mode:** three opt-in Contoso devices in built-in device management (a Mac, an iPad, an iPhone).
+8. **Lost Mode** (Enable with message, phone number and footnote; Disable; Play Sound) for Apple Business and Jamf Pro, supervised iPhones and iPads only. Intune and Jamf School show it as not available, with the reason. Location is never read or shown. Error 12078 is said plainly.
+9. **Activation Lock warning** on every Wipe confirmation, for every product, read from Apple; “Unknown”, never “Off”, when Apple doesn’t say.
