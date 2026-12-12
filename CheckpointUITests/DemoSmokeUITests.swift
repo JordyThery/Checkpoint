@@ -337,12 +337,23 @@ final class DemoSmokeUITests: JTKitUITestCase {
         app.sheets.firstMatch.buttons.matching(NSPredicate(format: "title == %@ OR label == %@", title, title)).firstMatch
     }
 
+    /// Mirrors the app's `AppleBusinessCommands.offersLock` (off for the
+    /// 2.13.0 pre-release); switch both together.
+    private let appleBusinessOffersLock = false
+
     /// Lock Computer on the demo Mac through the sheet: Apple Business's
-    /// status (acknowledged) in the status bar and the inspector.
+    /// status (acknowledged) in the status bar and the inspector. While
+    /// Lock's switch is off: the Mac is offered Wipe Computer and no Lock.
     func test19AppleLockComputer() {
         lookUp([builtInMac])
         select(builtInMac)
         XCTAssertTrue(any("MDM Commands").waitForExistence(timeout: 20), "The inspector has no MDM Commands")
+        guard appleBusinessOffersLock else {
+            XCTAssertTrue(app.buttons["Wipe Computer…"].firstMatch.waitForExistence(timeout: 20),
+                          "The inspector doesn't offer Wipe Computer")
+            XCTAssertFalse(app.buttons["Lock Computer…"].firstMatch.exists, "Lock Computer is offered while its switch is off")
+            return
+        }
         tap(app.buttons["Lock Computer…"].firstMatch, timeout: 20)
         let sheet = app.sheets.firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Lock Computer opened no sheet")

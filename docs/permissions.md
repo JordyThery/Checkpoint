@@ -18,7 +18,7 @@ Choose the service when adding the organization in Checkpoint: it selects the ho
 
 Activation Lock state and AppleCare coverage need no privilege beyond the API account itself.
 
-**Device commands through Apple Business** (Lock Computer, Clear Passcode, Lost Mode and Wipe for devices in its built-in device management) need the permission **View and manage devices using built-in device management** (to confirm: Apple’s documentation names the permission, and it is still to be checked on a real organization). Without it, Apple refuses the command and Checkpoint names the permission. Apple School Manager has no device commands.
+**Device commands through Apple Business** (Clear Passcode, Lost Mode and Wipe for devices in its built-in device management) need the permission **View and manage devices using built-in device management** (to confirm: Apple’s documentation names the permission, and it is still to be checked on a real organization). Without it, Apple refuses the command and Checkpoint names the permission. Apple School Manager has no device commands.
 
 **Apple School Manager can’t release devices from the organization.** It defines no such activity, so Checkpoint dims Release for those organizations. Assign, unassign and the three migration actions all work.
 

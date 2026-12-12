@@ -53,7 +53,9 @@ private struct AppleCommandRig {
     let log = ActivityLog()
     let time = VirtualClock()
 
-    init(_ server: MockServer, underTest: UnderTestGuards = .off, clock: ABMClock? = nil) {
+    /// `offersLock` true: the Lock Computer flow is tested whatever the
+    /// app's switch says; nil keeps the app's default.
+    init(_ server: MockServer, underTest: UnderTestGuards = .off, clock: ABMClock? = nil, offersLock: Bool? = true) {
         self.server = server
         let fixture = Fixture()
         for id in [SavedData.businessID, SavedData.schoolID] {
@@ -61,6 +63,7 @@ private struct AppleCommandRig {
         }
         model = LookupModel(settings: fixture.settings(), log: log, session: server.session,
                             abmClock: clock ?? time.clock, underTest: underTest)
+        if let offersLock { model.offersAppleLock = offersLock }
     }
 
     var sends: [RecordedRequest] { server.requests.filter(isSend) }
@@ -117,12 +120,13 @@ struct AppleCommandOfferTests {
 
     @Test("Lock's switch: off, Lock Computer is left out and nothing else changes")
     func lockSwitch() throws {
-        #expect(AppleBusinessCommands.offersLock, "on until the hand check says otherwise")
+        #expect(!AppleBusinessCommands.offersLock, "off for the 2.13.0 pre-release, until the hand check shows the unlock PIN")
         #expect(MDMCommand.appleBusinessCommands(for: .computer, family: "Mac", offersLock: false) == [.wipeComputer])
         #expect(MDMCommand.appleBusinessCommands(for: .mobileDevice, family: "iPhone", offersLock: false)
                 == MDMCommand.appleBusinessCommands(for: .mobileDevice, family: "iPhone", offersLock: true))
-        let rig = AppleCommandRig(appleCommandServer())
-        #expect(rig.model.commands(for: try AppleCommandRig.managed("TESTMAC0001")) == [.lockComputer, .wipeComputer])
+        let rig = AppleCommandRig(appleCommandServer(), offersLock: nil)
+        #expect(!rig.model.offersAppleLock, "the app's model starts from the switch")
+        #expect(rig.model.commands(for: try AppleCommandRig.managed("TESTMAC0001")) == [.wipeComputer])
     }
 
     @Test("Through Apple Business: one organization, from the record; Apple School Manager has none")

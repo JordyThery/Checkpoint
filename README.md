@@ -92,7 +92,7 @@ Checkpoint reads and changes devices only with the permissions you grant it. The
 |---|---|---|
 | API account with the Device Enrollment Manager role or higher (Apple Business; API accounts carried over from Apple Business Manager or Apple Business Essentials have the custom role Device API Manager, whose permissions can be edited in Apple Business) | **Required.** Test Connection, looking devices up with their device management service, Activation Lock, AppleCare coverage, device history and Apple Device Management state; assigning, unassigning, releasing and migrating devices | `GET v1/orgDevices`, `POST v1/orgDeviceActivities` |
 | API account, which asks for no role (Apple School Manager) | **Required.** The same in Apple School Manager, without device history, Apple Device Management and releasing devices | `GET v1/orgDevices`, `POST v1/orgDeviceActivities` |
-| View and manage devices using built-in device management (Apple Business; to confirm) | Optional. Lock Computer, Clear Passcode, Lost Mode and Wipe for devices in Apple Device Management | `POST v1/mdmCommandExecutions`, `GET v1/mdmCommandExecutions/{id}` |
+| View and manage devices using built-in device management (Apple Business; to confirm) | Optional. Clear Passcode, Lost Mode and Wipe for devices in Apple Device Management | `POST v1/mdmCommandExecutions`, `GET v1/mdmCommandExecutions/{id}` |
 
 ### Jamf Pro
 

@@ -258,6 +258,7 @@ struct DemoModeTests {
     func builtInDevices() async throws {
         let harness = DemoHarness()
         let model = harness.model
+        model.offersAppleLock = true // the Lock flow, whatever the app's switch says
         #expect(DemoWorld.builtInDevices.map(\.family) == [.mac, .iPad, .iPhone])
         await model.lookUp(serialsText: DemoWorld.builtInDevices.map(\.serial).joined(separator: "\n"))
         let mac = try harness.report(DemoWorld.builtInDevices[0])
@@ -283,6 +284,7 @@ struct DemoModeTests {
     func appleCommands() async throws {
         let harness = DemoHarness()
         let model = harness.model
+        model.offersAppleLock = true // the Lock flow, whatever the app's switch says
         let devices = DemoWorld.builtInDevices
         await model.lookUp(serialsText: devices.map(\.serial).joined(separator: "\n"))
         let mac = try harness.report(devices[0])

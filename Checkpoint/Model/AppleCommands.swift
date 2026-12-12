@@ -13,7 +13,7 @@ enum AppleBusinessCommands {
     /// Business keeps the unlock PIN (Apple's request has no PIN field).
     /// False removes it from the inspector, the Device menu and the bulk
     /// actions; nothing else changes.
-    @MainActor static var offersLock = true
+    @MainActor static var offersLock = false
 }
 
 extension MDMCommand {
@@ -173,7 +173,7 @@ extension LookupModel {
             // Apple Business only: Apple School Manager has no device commands
             guard abmOrgs.first(where: { $0.id == info.connectionID })?.kind == .business else { return [] }
             return MDMCommand.appleBusinessCommands(for: info.kind, family: report.abm.value?.device.productFamily,
-                                                    offersLock: AppleBusinessCommands.offersLock)
+                                                    offersLock: offersAppleLock)
         }
         return MDMCommand.commands(for: info.kind, product: product(for: report))
     }

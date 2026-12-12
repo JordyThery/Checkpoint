@@ -352,6 +352,11 @@ final class LookupModel {
     let settings: AppSettings
     let log: ActivityLog
 
+    /// Lock Computer through Apple Business is offered: starts from
+    /// `AppleBusinessCommands.offersLock`; tests of the Lock flow turn it on
+    /// for their own model.
+    @ObservationIgnored var offersAppleLock = AppleBusinessCommands.offersLock
+
     var reports: [DeviceReport] = []
     var isLoading = false
     /// Inspector actions under way (`beginAction`/`endAction`). No lookup
