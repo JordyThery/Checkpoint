@@ -32,6 +32,12 @@ struct CommandConfirmationSheet: View {
     /// Set by the first click: the button sends once.
     @State private var isConfirmed = false
     @FocusState private var focused: Field?
+    /// The form's content height, measured; nil until laid out.
+    @State private var formHeight: CGFloat?
+
+    /// The tallest the form gets, so the sheet fits a 13-inch screen with
+    /// its title and buttons.
+    static let maximumFormHeight: CGFloat = 440
 
     private enum Field { case pin, pinAgain, count, message }
 
@@ -134,6 +140,15 @@ struct CommandConfirmationSheet: View {
                 }
             }
             .formStyle(.grouped)
+            // As tall as its content up to a maximum (decided by Jordy,
+            // 2026-12-12): beyond it the form scrolls, the Activation Lock
+            // list with it, and the buttons below stay in view.
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
+            } action: { _, height in
+                formHeight = height
+            }
+            .frame(height: min(formHeight ?? Self.maximumFormHeight, Self.maximumFormHeight))
         } footer: {
             // A refused confirmation has nothing to type, so its reason shows
             // at once; otherwise only once something has been typed.

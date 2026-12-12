@@ -11,9 +11,6 @@ struct ActivationLockSection: View {
     /// Raised by Try Again, so the reads run once more.
     @State private var attempt = 0
 
-    /// More rows than this scroll, so the sheet keeps its size.
-    private static let visibleRows = 6
-
     var body: some View {
         Section {
             if let warning = check.warning {
@@ -25,17 +22,9 @@ struct ActivationLockSection: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            if check.serials.count > Self.visibleRows {
-                ScrollView {
-                    VStack(spacing: 6) {
-                        ForEach(check.serials, id: \.self) { row($0) }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .frame(height: 150)
-            } else {
-                ForEach(check.serials, id: \.self) { row($0) }
-            }
+            // one row per device, in the sheet's own scrolling form (no
+            // scroll box of its own)
+            ForEach(check.serials, id: \.self) { row($0) }
             if !check.failedReads.isEmpty && check.pending.isEmpty {
                 Button("Try Again") {
                     check.retryFailed()
