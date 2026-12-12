@@ -439,3 +439,121 @@ struct LostModeTests {
         #expect(harness.sent.isEmpty)
     }
 }
+
+// MARK: - Review fixes
+
+@Suite("Apple Business: review fixes")
+@MainActor
+struct AppleCommandReviewTests {
+
+    @Test("Stopped while the status is read is a stop, never a failure")
+    func stopIsAStop() async throws {
+        let server = appleCommandServer()
+        let virtual = VirtualClock().clock
+        let rig = AppleCommandRig(server, clock: ABMClock(now: virtual.now, sleep: { _ in
+            if server.requests.contains(where: isSend) { throw CancellationError() }
+        }))
+        let report = try AppleCommandRig.managed("TESTMAC0001")
+        let approval = try rig.approve(.lockComputer, [report])
+        do {
+            _ = try await rig.model.runCommand(.lockComputer, reports: [report], approval: approval)
+            Issue.record("Expected a stop")
+        } catch {
+            #expect(Stopping.isStop(error), "shown in the status bar, not as “Couldn’t Send”")
+            #expect(describe(error).hasPrefix("Stopped: 1 sent, 0 not sent."))
+        }
+    }
+
+    @Test("Not confirmed by Apple: its own title, never “Couldn’t Send”")
+    func unconfirmedTitle() async throws {
+        let rig = AppleCommandRig(appleCommandServer(send: { _ in AppleFixtures.error(503, title: "Unavailable") }))
+        let report = try AppleCommandRig.managed("TESTMAC0001")
+        let approval = try rig.approve(.wipeComputer, [report])
+        do {
+            _ = try await rig.model.runCommand(.wipeComputer, reports: [report], approval: approval)
+            Issue.record("Expected a refusal")
+        } catch let unconfirmed as UnconfirmedCommand {
+            #expect(unconfirmed.title == "Wipe Computer Not Confirmed")
+            #expect(unconfirmed.message.contains(MDMCommand.unconfirmedMessage))
+        }
+    }
+
+    @Test("One confirmation answered twice sends once")
+    func confirmationSendsOnce() async throws {
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", "Acknowledged", nil)]) }))
+        let report = try AppleCommandRig.managed("TESTMAC0001")
+        let confirmation = try #require(rig.model.commandConfirmation(.lockComputer, reports: [report]))
+        let first = try confirmation.approve()
+        let second = try confirmation.approve()
+        _ = await rig.send(.lockComputer, [report], approval: first)
+        let again = await rig.send(.lockComputer, [report], approval: second)
+        #expect(again.hasPrefix("This confirmation was already used."))
+        #expect(rig.sends.count == 1)
+    }
+
+    @Test("Check Again updates only the devices whose last command it is")
+    func checkAgainKeepsNewerCommands() async throws {
+        let rig = AppleCommandRig(appleCommandServer(send: { request in
+            request.bodyString.contains("PLAY_LOST_MODE_SOUND") ? created("EXEC2") : created("EXEC1", accepted: 2)
+        }, read: { request in
+            request.path.hasSuffix("EXEC1")
+                ? status([("TESTPAD0001", "Acknowledged", nil), ("TESTPAD0002", "Acknowledged", nil)], id: "EXEC1")
+                : status([("TESTPAD0002", "Pending", nil)], id: "EXEC2")
+        }))
+        let a = try AppleCommandRig.managed("TESTPAD0001", family: "iPad")
+        let b = try AppleCommandRig.managed("TESTPAD0002", family: "iPad")
+        _ = await rig.send(.clearPasscode, [a, b])
+        _ = await rig.send(.playLostModeSound, [b])
+        _ = try await rig.model.checkAppleCommandAgain(for: a)
+        #expect(rig.model.lastAppleCommand(for: b)?.title == MDMCommand.playLostModeSound.title(on: .appleBusiness))
+        #expect(rig.model.lastAppleCommand(for: b)?.result.executions.map(\.id) == ["EXEC2"])
+    }
+
+    @Test("An edited organization: its session reads go, and its rows take no command until looked up again")
+    func editedOrganization() async throws {
+        let rig = AppleCommandRig(appleCommandServer())
+        let report = try AppleCommandRig.managed("TESTMAC0001")
+        let id = SavedData.businessID
+        rig.model.activationLockReads[LookupModel.activationLockKey(report)] = (nil, Date())
+        rig.model.appleCommandRecords[LookupModel.appleCommandKey(orgID: id, serial: "TESTMAC0001")] =
+            AppleCommandRecord(title: "Lock Computer", orgID: id, result: MDMCommand.Result(command: "Lock Computer", outcomes: []))
+        rig.model.appleManagedStates[try #require(report.mdm.value?.key)] = ABMManagedDeviceDetail()
+        rig.model.forgetClients(for: id)
+        #expect(rig.model.activationLockReads.isEmpty)
+        #expect(rig.model.appleCommandRecords.isEmpty)
+        #expect(rig.model.appleManagedStates.isEmpty)
+        let message = try #require(rig.model.appleCommandUnavailableReason(for: [report]))
+        #expect(message.hasSuffix("Look them up again before sending a command."))
+        let sent = await rig.send(.lockComputer, [report], approval: .some(nil))
+        #expect(sent.hasSuffix("Look them up again before sending a command."))
+        #expect(rig.sends.isEmpty)
+    }
+
+    @Test("Only devices the command is offered for: an Apple TV gets no Clear Passcode")
+    func onlyOfferedDevices() async throws {
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTPAD0001", "Acknowledged", nil)]) }))
+        let iPad = try AppleCommandRig.managed("TESTPAD0001", family: "iPad")
+        let tv = try AppleCommandRig.managed("TESTTV00001", family: "AppleTV")
+        let confirmation = try #require(rig.model.commandConfirmation(.clearPasscode, reports: [iPad, tv]))
+        #expect(confirmation.deviceCount == 1)
+        _ = await rig.send(.clearPasscode, [iPad, tv])
+        let body = String(decoding: try #require(rig.sends.first?.body), as: UTF8.self)
+        #expect(body.contains("TESTPAD0001") && !body.contains("TESTTV00001"))
+    }
+
+    @Test("JTKit's own refusal under tests doesn't depend on Checkpoint's guard")
+    func independentLayers() {
+        #expect(UnderTestGuards.off.isOffForMockServer)
+        let inactive = UnderTestGuards(commands: .off, appleWrites: .off, secretReads: .off, recordWrites: .off)
+        #expect(!inactive.isOffForMockServer, "an inactive guard isn’t a mock server’s say-so")
+        #expect(LookupModel.appleCommandPolicy(for: inactive).refuses, "unit tests run under tests")
+        #expect(!LookupModel.appleCommandPolicy(for: .off).refuses)
+    }
+
+    @Test("A serial listed twice is one Activation Lock row")
+    func activationLockRowsUnique() throws {
+        let report = try AppleCommandRig.managed("TESTMAC0001")
+        let check = ActivationLockCheck(reports: [report, report])
+        #expect(check.serials == ["TESTMAC0001"])
+    }
+}

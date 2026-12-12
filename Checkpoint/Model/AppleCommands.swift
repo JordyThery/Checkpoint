@@ -82,6 +82,16 @@ struct AppleCommandRecord {
     }
 }
 
+/// Apple Business didn't confirm the send (a server error or no answer
+/// after the request left): the command may have been sent. Shown under its
+/// own title, never "Couldn't Send".
+struct UnconfirmedCommand: LocalizedError {
+    /// "Lock Computer Not Confirmed"
+    let title: String
+    let message: String
+    var errorDescription: String? { message }
+}
+
 /// What a command did, for the status bar: Apple Business's status summary
 /// and device lines; nil for the other products, whose views say "sent to".
 struct CommandReport {
@@ -111,7 +121,11 @@ extension LookupModel {
 
     /// Why no command can go to these records through Apple Business, or nil.
     func appleCommandUnavailableReason(for reports: [DeviceReport]) -> String? {
-        guard isAppleManagedSelection(reports), appleCommandOrg(for: reports) == nil else { return nil }
+        guard isAppleManagedSelection(reports) else { return nil }
+        if let org = appleCommandOrg(for: reports) {
+            // the rows may be another organization's than the one now saved
+            return editedConnections.contains(org.id) ? Self.editedOrganizationMessage(org.displayName) : nil
+        }
         let ids = Set(reports.compactMap { $0.mdm.value?.connectionID })
         let names = ids.map { id in abmOrgs.first { $0.id == id }?.displayName ?? "an organization no longer configured" }.sorted()
         if ids.count > 1 {
@@ -122,6 +136,11 @@ extension LookupModel {
             return "The organization these devices were found in is no longer configured, so no command can be sent."
         }
         return org.kind == .school ? "Apple School Manager has no device commands." : nil
+    }
+
+    /// "“Lab Org” was changed after these devices were looked up. …"
+    nonisolated static func editedOrganizationMessage(_ name: String) -> String {
+        "“\(name)” was changed after these devices were looked up. Look them up again before sending a command."
     }
 
     /// Why no command can be sent for this selection, or nil: the Apple
@@ -232,9 +251,14 @@ extension LookupModel {
 
     /// The selection as Apple Business targets: serial number, kind, and
     /// supervision where the detail was read.
-    func appleCommandTargets(_ reports: [DeviceReport]) -> [MDMCommand.Target] {
+    ///
+    /// - Parameter command: only the devices it is offered for (e.g. Clear
+    ///   Passcode and Lost Mode for iPhone and iPad, not an Apple TV), so the
+    ///   confirmation's count is the button's.
+    func appleCommandTargets(_ reports: [DeviceReport], for command: MDMCommand? = nil) -> [MDMCommand.Target] {
         reports.compactMap { report in
             guard let info = report.mdm.value, info.managedByApple else { return nil }
+            if let command, !offers(command, for: report) { return nil }
             return .appleBusiness(serial: report.serial, kind: info.kind.commandKind, supervised: isSupervised(report))
         }
     }
@@ -268,7 +292,7 @@ extension LookupModel {
         guard let abm = makeABMClient(for: org) else {
             throw ActionError(message: "No private key is saved for “\(org.displayName)”.")
         }
-        let targets = appleCommandTargets(reports)
+        let targets = appleCommandTargets(reports, for: command)
         guard targets.contains(where: { command.applies(to: $0.kind, on: .appleBusiness) }) else {
             throw ActionError(message: "\(title) doesn’t apply to any of the selected devices.")
         }
@@ -298,9 +322,15 @@ extension LookupModel {
               let org = abmOrgs.first(where: { $0.id == record.orgID }), let abm = makeABMClient(for: org) else {
             throw ActionError(message: "There is no command to check for \(report.serial).")
         }
+        let executions = record.result.executions.map(\.id)
         record.result = try await abm.checkAgain(record.result)
         let serials = record.result.outcomes.map(\.target.serial)
-        for serial in serials { appleCommandRecords[Self.appleCommandKey(orgID: org.id, serial: serial)] = record }
+        // only devices whose last command is still this one: a device sent
+        // another command since keeps that one for its own Check Again
+        for serial in serials {
+            let key = Self.appleCommandKey(orgID: org.id, serial: serial)
+            if appleCommandRecords[key]?.result.executions.map(\.id) == executions { appleCommandRecords[key] = record }
+        }
         // this device's detail is read again
         if let key = report.mdm.value?.key { appleManagedStates[key] = nil }
         appleDetailRevision += 1
@@ -331,24 +361,32 @@ extension LookupModel {
 
     /// The status bar's text for a command sent through Apple Business:
     /// "Lock Computer: 2 acknowledged, 1 waiting for the device." and a line
-    /// for each device not acknowledged. Throws when a device failed, Apple
-    /// didn't accept it, or Apple didn't confirm the send; a stop says
-    /// "Stopped: n sent, m not sent." and never counts a sent device failed.
+    /// for each device not acknowledged. Throws `ActionError` when a device
+    /// failed or Apple didn't accept it, `UnconfirmedCommand` when Apple
+    /// didn't confirm the send, and otherwise, after a stop, `StoppedRun`
+    /// ("Stopped: n sent, m not sent.", a stop, never a failure): a sent
+    /// device is never counted failed.
     nonisolated static func appleCommandReport(_ title: String, _ result: MDMCommand.Result) throws -> CommandReport {
         let summary = result.statusSummary.map { "\(title): \($0)" }
         let lines = [summary, result.problems].compactMap { $0 }
-        if result.wasStopped || result.watchWasStopped {
-            let stopped = StoppedRun(sent: result.sent.count, notSent: result.stopped.count)
-            throw ActionError(message: ([stopped.errorDescription ?? ""] + lines).joined(separator: "\n"))
-        }
+        let wasStopped = result.wasStopped || result.watchWasStopped
+        let stopped = StoppedRun(sent: result.sent.count, notSent: result.stopped.count)
+        let message = ((wasStopped ? [stopped.errorDescription ?? ""] : []) + lines).joined(separator: "\n")
         let failed = result.outcomes.contains { item in
             switch item.outcome {
-            case .failed, .rejected, .unconfirmed, .notProcessed: true
+            case .failed, .rejected, .notProcessed: true
             default: false
             }
         }
         if failed {
-            throw ActionError(message: lines.joined(separator: "\n"))
+            throw ActionError(message: message)
+        }
+        if result.outcomes.contains(where: { $0.outcome == .unconfirmed }) {
+            throw UnconfirmedCommand(title: "\(title) Not Confirmed", message: message)
+        }
+        if wasStopped {
+            throw StoppedRun(sent: stopped.sent, notSent: stopped.notSent,
+                             detail: lines.isEmpty ? nil : lines.joined(separator: "\n"))
         }
         return CommandReport(sent: result.sent.count,
                              message: lines.isEmpty ? "\(title): sent." : lines.joined(separator: "\n"))

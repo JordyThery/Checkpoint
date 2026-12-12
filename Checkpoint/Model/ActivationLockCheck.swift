@@ -58,6 +58,9 @@ final class ActivationLockCheck {
     private let reports: [DeviceReport]
 
     init(reports: [DeviceReport], cached: (DeviceReport) -> ABMActivationLock?? = { _ in nil }) {
+        // each device once: a serial listed twice is one row and one read
+        var seen = Set<String>()
+        let reports = reports.filter { seen.insert($0.serial).inserted }
         self.reports = reports
         serials = reports.map(\.serial)
         for report in reports {

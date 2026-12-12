@@ -23,8 +23,12 @@ nonisolated struct StoppedRun: LocalizedError, Equatable {
     let notSent: Int
     /// "sent" for commands and Apple writes, "removed" or "moved" for record changes.
     var pastTense = "sent"
+    /// More lines after the sentence, e.g. Apple Business's status of what was sent.
+    var detail: String? = nil
 
-    var errorDescription: String? { "Stopped: \(sent) \(pastTense), \(notSent) not \(pastTense)." }
+    var errorDescription: String? {
+        ["Stopped: \(sent) \(pastTense), \(notSent) not \(pastTense).", detail].compactMap { $0 }.joined(separator: "\n")
+    }
 }
 
 /// An error as the app says it: the plain sentence for a stop, else its own text.

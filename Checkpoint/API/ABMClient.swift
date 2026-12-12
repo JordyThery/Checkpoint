@@ -250,6 +250,7 @@ nonisolated final class ABMClient: Sendable {
         rateLimit: RateLimit? = ABM.rateLimit,
         writeGuard: ActionGuard = .off,
         commandGuard: ActionGuard = .off,
+        commandsUnderTests: TestRun.CommandPolicy = .refusedUnderTests(log: .commands),
         waits: RequestWaits? = nil
     ) {
         self.writeGuard = writeGuard
@@ -262,10 +263,11 @@ nonisolated final class ABMClient: Sendable {
         client = ABM.Client(service: kind.service, tokens: tokens, recorder: recorder, rateLimit: rateLimit,
                             sleep: { try await sleep(Double($0.components.seconds) + Double($0.components.attoseconds) / 1e18) },
                             now: clock.now,
-                            // JTKit's own refusal under tests; off only for a
-                            // client whose guard is off (a demo connection, a
-                            // unit test on a mock server, the app outside tests)
-                            commandsUnderTests: commandGuard.isActive ? .refusedUnderTests(log: .commands) : .allowed)
+                            // JTKit's own refusal under tests, independent of
+                            // `commandGuard`: it detects tests itself, exempts
+                            // only a demo network's session, and is `.allowed`
+                            // only when a unit test on a mock server says so
+                            commandsUnderTests: commandsUnderTests)
     }
 
     convenience init(clientID: String, keyID: String, privateKeyPEM: String, kind: AppleOrgKind = .business,

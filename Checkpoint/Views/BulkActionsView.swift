@@ -793,6 +793,8 @@ struct BulkActionsView: View {
     /// - Parameter failure: the alert's title when it fails, e.g.
     ///   "Couldn’t Change Site"; "Action Failed" without one.
     private func runReporting(failure: String? = nil, _ operation: @escaping () async throws -> String?) {
+        // one action at a time: a second click while one runs does nothing
+        guard !isWorking else { return }
         failureTitle = failure
         // the selection it started from, for its outcome row
         let origin = reports.map(\.serial)
@@ -808,6 +810,7 @@ struct BulkActionsView: View {
                 // Stopped by the user: said in the status bar, not as a failure.
                 model.report(describe(error), for: origin)
             } catch {
+                if let unconfirmed = error as? UnconfirmedCommand { failureTitle = unconfirmed.title }
                 errorMessage = describe(error)
                 model.report(describe(error), failed: true, for: origin)
             }

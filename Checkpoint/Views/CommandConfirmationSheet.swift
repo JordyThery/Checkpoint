@@ -29,6 +29,8 @@ struct CommandConfirmationSheet: View {
     @State private var lockMessage = ""
     @State private var phoneNumber = ""
     @State private var footnote = ""
+    /// Set by the first click: the button sends once.
+    @State private var isConfirmed = false
     @FocusState private var focused: Field?
 
     private enum Field { case pin, pinAgain, count, message }
@@ -146,12 +148,14 @@ struct CommandConfirmationSheet: View {
             // Never the default button: Return mustn't send something that
             // can't be undone.
             Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
-                guard let approval = try? confirmation.approve(typedCount: typedCount, pin: pin, pinAgain: pinAgain,
+                guard !isConfirmed,
+                      let approval = try? confirmation.approve(typedCount: typedCount, pin: pin, pinAgain: pinAgain,
                                                                parameters: parameters) else { return }
+                isConfirmed = true
                 dismiss()
                 onConfirm(approval, offersNotifyUser && notifyUser)
             }
-            .disabled(problem != nil)
+            .disabled(problem != nil || isConfirmed)
             // why it's dimmed, read with the button
             .accessibilityHint(problem ?? "")
         }

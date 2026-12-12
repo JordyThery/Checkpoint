@@ -128,6 +128,15 @@ nonisolated struct UnderTestGuards: Sendable {
         return guards
     }
 
+    /// Set only by `off`: a unit test on a mock server said so explicitly.
+    /// Only then does JTKit's own refusal of Apple Business commands let
+    /// them through (an inactive `shared` doesn't).
+    private(set) var isOffForMockServer = false
+
     /// For unit tests whose requests go to a mock server only.
-    static let off = UnderTestGuards(commands: .off, appleWrites: .off, secretReads: .off, recordWrites: .off)
+    static let off: UnderTestGuards = {
+        var guards = UnderTestGuards(commands: .off, appleWrites: .off, secretReads: .off, recordWrites: .off)
+        guards.isOffForMockServer = true
+        return guards
+    }()
 }

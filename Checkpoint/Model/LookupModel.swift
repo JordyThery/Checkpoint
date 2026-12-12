@@ -535,6 +535,10 @@ final class LookupModel {
     /// Raised after a command through Apple Business, so the inspector reads
     /// the device's detail again.
     var appleDetailRevision = 0
+    /// Connections edited (or their key changed) since the rows were looked
+    /// up: a command through Apple Business for those rows is refused until
+    /// they are looked up again. Emptied by each lookup.
+    @ObservationIgnored var editedConnections: Set<UUID> = []
 
     /// What a demo connection's client uses instead of the Keychain and the
     /// network; nil for a saved connection, which never gets one.
@@ -730,6 +734,13 @@ final class LookupModel {
         abmSnapshots[id] = nil
         appleManagedFleetCache[id] = nil
         mdmServersByOrg[id] = nil
+        // and what Checkpoint learned of its devices: the same ID may now be
+        // another organization or instance
+        let prefix = "\(id.uuidString)|"
+        activationLockReads = activationLockReads.filter { !$0.key.hasPrefix(prefix) }
+        appleCommandRecords = appleCommandRecords.filter { !$0.key.hasPrefix(prefix) }
+        appleManagedStates = appleManagedStates.filter { $0.key.connectionID != id }
+        editedConnections.insert(id)
         guard let jamf = jamfClients.removeValue(forKey: id)?.client else { return }
         pendingForget = Task { await jamf.forgetToken() }
     }
@@ -1284,6 +1295,8 @@ final class LookupModel {
         isLoading = true
         defer { isLoading = false }
         reports = serials.map { DeviceReport(serial: $0) }
+        // every row is read again, from the connections as they are now
+        editedConnections = []
         statusMessage = nil
         completedLookups = 0
         totalLookups = serials.count
@@ -2744,10 +2757,12 @@ final class LookupModel {
     func commandPlan(_ command: MDMCommand, reports: [DeviceReport]) -> CommandPlan? {
         if isAppleManagedSelection(reports) {
             guard let org = appleCommandOrg(for: reports) else { return nil }
-            let targets = appleCommandTargets(reports)
+            // only the devices the command is offered for, as the button counts
+            let targets = appleCommandTargets(reports, for: command)
+            let withRecord = appleCommandTargets(reports).count
             return CommandPlan(connection: nil, org: org, targets: targets,
                                plan: command.plan(for: targets, on: .appleBusiness),
-                               withoutRecord: reports.count - targets.count)
+                               withoutRecord: reports.count - withRecord)
         }
         guard mdmActionUnavailableReason(for: reports) == nil,
               let connection = mdmActionConnection(for: reports) else { return nil }
@@ -2920,6 +2935,13 @@ final class LookupModel {
         referenceABMOrg.flatMap { makeABMClient(for: $0) }
     }
 
+    /// JTKit's own refusal of Apple Business commands under tests: `.allowed`
+    /// only when a unit test on a mock server passed `UnderTestGuards.off`;
+    /// otherwise JTKit detects tests itself (a demo network is exempt there).
+    nonisolated static func appleCommandPolicy(for guards: UnderTestGuards) -> TestRun.CommandPolicy {
+        guards.isOffForMockServer ? .allowed : .refusedUnderTests(log: .commands)
+    }
+
     func makeABMClient(for config: ABMConfig) -> ABMClient? {
         // A kept client first: it is dropped whenever the organization or its
         // key changes (`forgetClients`), so the Keychain is read only when a
@@ -2951,6 +2973,7 @@ final class LookupModel {
             rateLimit: ABM.rateLimit(for: connection),
             writeGuard: guards(for: .apple(config)).appleWrites,
             commandGuard: guards(for: .apple(config)).commands,
+            commandsUnderTests: Self.appleCommandPolicy(for: underTest),
             waits: waits
         )
         abmClients[config.id] = (config, client)
