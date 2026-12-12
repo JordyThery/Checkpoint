@@ -232,7 +232,10 @@ struct AppleCommandSendTests {
         let target = MDMCommand.Target.appleBusiness(serial: "TESTMAC0001", kind: .computer)
         let pem = P256.Signing.PrivateKey().pemRepresentation
         let otherServer = appleCommandServer()
-        let client = ABMClient(clientID: "BUSINESSAPI.other", keyID: "key-9", privateKey: { pem }, session: otherServer.session)
+        // `.allowed`: the mock server only, and the destination check (not the
+        // under-tests refusal, which would write to the release check's log) refuses it
+        let client = ABMClient(clientID: "BUSINESSAPI.other", keyID: "key-9", privateKey: { pem }, session: otherServer.session,
+                               commandsUnderTests: .allowed)
         await #expect(throws: (any Error).self) {
             _ = try await client.sendCommand(.wipeComputer, to: [target], approval: foreignApproval)
         }
