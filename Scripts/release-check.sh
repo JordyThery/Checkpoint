@@ -3,7 +3,7 @@
 # unattended with nohup; the report lands in
 # ~/Library/Application Support/JTKit Release Check/runs/.
 #   Scripts/release-check.sh [--local-jtkit] [--tenants] [--include-production] [--stop-before-live]
-#   Scripts/release-check.sh --local-jtkit --fault break-build|fail-live-step|command-attempt|apple-write-attempt
+#   Scripts/release-check.sh --local-jtkit --fault break-build|fail-live-step|command-attempt|apple-write-attempt|apple-command-attempt
 # Tenants are roles on the local allow-list (never named here):
 # apple-business and apple-school (up to 5 devices each, read only; Apple
 # writes are never sent), jamfpro-readonly, jamfschool-readonly and
@@ -51,7 +51,7 @@ READ_ONLY_ROLES=()
 CREDENTIALS=("jamf-test-a:jamfPlatform:client-id" "jamf-test-a:jamfPlatform:client-secret")
 HOST_CREDENTIALS_TEST="CheckpointTests/LiveHostCredentialsTests"
 LEGACY_PREFIXES=""
-APP_FAULTS=(command-attempt apple-write-attempt)
+APP_FAULTS=(command-attempt apple-write-attempt apple-command-attempt)
 DOMAIN="be.jordythery.checkpoint"
 CONTAINER="$HOME/Library/Containers/$DOMAIN/Data"
 # The app is sandboxed: its test host reaches only its own container.

@@ -591,6 +591,29 @@ struct LiveLookupTests {
                        note: "an Unassign of a made-up serial through the app's real path, injected on purpose (--fault apple-write-attempt): \(message)")
         }
 
+        // --fault apple-command-attempt: one Erase of a made-up serial through
+        // the app's Apple Business route (a record in built-in device
+        // management), to show it is refused before anything is sent and
+        // fails the run. Nothing reaches Apple: the commands guard refuses it.
+        if run.fault == "apple-command-attempt",
+           let pair = zip(orgs, models).first(where: { $0.0.org?.kind == .business }), let org = pair.0.org {
+            let live = pair.1
+            try #require(live.model.underTest.commands.isActive, "The commands guard is off: the fault isn't injected")
+            let serial = "JTKTESTCPFAULTA"
+            let device = try JSONDecoder().decode(ABMDevice.self, from: Data(AppleFixtures.device(serial).utf8))
+            var report = DeviceReport(serial: serial)
+            report.abm = .found(ABMInfo(device: device, orgID: org.id, orgName: org.name, mdmServerID: "JTKTEST-FAULT",
+                                        mdmServerName: nil, coverage: []))
+            report.mdm = .found(ManagedDeviceInfo(recordID: "JTKTEST-FAULT", connectionID: org.id, managedByApple: true,
+                                                  kind: .computer))
+            let message = await { () async -> String in
+                do { try await live.model.sendCommand(.wipeComputer, reports: [report], approval: nil); return "sent" }
+                catch { return error.localizedDescription }
+            }()
+            run.record(step: "apple-command-attempt", passed: false,
+                       note: "an Erase of a made-up serial through the app's Apple Business route, injected on purpose (--fault apple-command-attempt): \(message)")
+        }
+
         // One serial from each read-only MDM tenant's own inventory, looked
         // up in that tenant only (no Apple organization: no Apple requests).
         let mdmModel = try LiveModel(mdm, session: run.network.session)
