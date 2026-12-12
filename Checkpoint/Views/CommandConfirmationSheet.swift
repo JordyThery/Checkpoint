@@ -7,10 +7,13 @@ import SwiftUI
 /// on two or more devices. The connection is named, and why fewer devices
 /// than selected receive it is said before anything is typed. Restart
 /// Computer comes here too, for its choice to ask the Mac's user instead of
-/// restarting at once (off until chosen). Otherwise, when nothing has to be
+/// restarting at once (off until chosen), and every wipe, for the devices'
+/// Activation Lock. Otherwise, when nothing has to be
 /// typed, the inspectors use a dialog instead (`opensSheet`).
 struct CommandConfirmationSheet: View {
     let confirmation: MDMCommand.Confirmation
+    /// A wipe's devices and their Activation Lock (`ActivationLockSection`).
+    var activationLock: ActivationLockCheck? = nil
     /// Called with the confirmation's approval (carrying the PIN, when one
     /// is asked) and whether Restart Computer asks the user, once
     /// everything matches.
@@ -53,6 +56,9 @@ struct CommandConfirmationSheet: View {
                         Text(explanation)
                             .foregroundStyle(.secondary)
                     }
+                }
+                if let activationLock {
+                    ActivationLockSection(check: activationLock)
                 }
                 if offersNotifyUser {
                     Section {

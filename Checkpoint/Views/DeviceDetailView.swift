@@ -347,7 +347,7 @@ struct DeviceDetailView: View {
             Text(errorMessage ?? "")
         }
         .sheet(item: $typed) { item in
-            CommandConfirmationSheet(confirmation: item.confirmation) { approval, notifyingUser in
+            CommandConfirmationSheet(confirmation: item.confirmation, activationLock: item.activationLock) { approval, notifyingUser in
                 if case .command(let command) = item.action {
                     execute(command, on: item.reports, approval: approval, notifyingUser: notifyingUser)
                 }
@@ -1624,7 +1624,7 @@ struct DeviceDetailView: View {
     private func requestCommand(_ command: MDMCommand) {
         guard let confirmation = model.commandConfirmation(command, reports: [report]) else { return }
         if confirmation.opensSheet {
-            typed = TypedConfirmation(confirmation: confirmation, action: .command(command), reports: [report])
+            typed = model.typedConfirmation(command, confirmation, reports: [report])
         } else {
             pending = .command(command)
         }

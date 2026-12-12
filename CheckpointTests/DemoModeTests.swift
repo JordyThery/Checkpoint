@@ -153,6 +153,27 @@ struct DemoModeTests {
         harness.expectUnchanged()
     }
 
+    @Test("A Wipe's confirmation reads Activation Lock from the demo organization; a device outside it is Unknown")
+    func wipeActivationLock() async throws {
+        let harness = DemoHarness()
+        let model = harness.model
+        let mac = DemoWorld.devices(managedBy: .jamfPro).first { $0.isComputer && $0.organization != nil }!
+        let outside = DemoWorld.notInApple.first { DemoWorld.devices(managedBy: .jamfPro).contains($0) }
+        await model.lookUp(serialsText: ([mac] + (outside.map { [$0] } ?? [])).map(\.serial).joined(separator: "\n"))
+        let reports = model.reports
+        let command: MDMCommand = .wipeComputer
+        let confirmation = try #require(model.commandConfirmation(command, reports: [try harness.report(mac)]))
+        #expect(confirmation.opensSheet)
+        let check = try #require(model.typedConfirmation(command, confirmation, reports: [try harness.report(mac)]).activationLock)
+        await check.read { try await model.activationLock(for: $0) }
+        // the demo organization reports every device unlocked
+        #expect(check.state(of: mac.serial) == .disabled)
+        if let outside, let report = reports.first(where: { $0.serial == outside.serial }) {
+            #expect(model.activationLockCheck(for: [report]).state(of: outside.serial).label == "Unknown")
+        }
+        harness.expectUnchanged()
+    }
+
     @Test("Secrets read back obviously fake values")
     func secrets() async throws {
         let harness = DemoHarness()

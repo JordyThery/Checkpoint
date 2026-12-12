@@ -18,6 +18,19 @@ struct TypedConfirmation: Identifiable {
     /// asked: the action goes to these, not to the selection at the moment
     /// it is confirmed.
     let reports: [DeviceReport]
+    /// A wipe's Activation Lock check, read while the sheet is open.
+    var activationLock: ActivationLockCheck? = nil
+}
+
+extension LookupModel {
+    /// A command's sheet, with the Activation Lock check when it is a wipe:
+    /// only for the devices that receive it, never for another command.
+    func typedConfirmation(_ command: MDMCommand, _ confirmation: MDMCommand.Confirmation,
+                           reports: [DeviceReport]) -> TypedConfirmation {
+        let receivers = wipeReceivers(command, reports: reports)
+        return TypedConfirmation(confirmation: confirmation, action: .command(command), reports: reports,
+                                 activationLock: receivers.isEmpty ? nil : activationLockCheck(for: receivers))
+    }
 }
 
 /// Removing records, confirmed by JTKit's rules: the
@@ -235,5 +248,7 @@ extension LookupModel {
 extension MDMCommand.Confirmation {
     /// Shown in `CommandConfirmationSheet` rather than a dialog: something
     /// has to be typed, or Restart Computer offers to ask the Mac's user.
-    var opensSheet: Bool { needsTyping || command?.canNotifyUser == true }
+    /// A wipe always opens it too, for the devices' Activation Lock, which
+    /// fills in while it is open.
+    var opensSheet: Bool { needsTyping || command?.canNotifyUser == true || command?.isWipe == true }
 }

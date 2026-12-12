@@ -324,7 +324,7 @@ struct BulkActionsView: View {
     private func requestCommand(_ command: MDMCommand) {
         guard let confirmation = model.commandConfirmation(command, reports: reports) else { return }
         if confirmation.opensSheet {
-            typed = TypedConfirmation(confirmation: confirmation, action: .command(command), reports: reports)
+            typed = model.typedConfirmation(command, confirmation, reports: reports)
         } else {
             ask(.command(command))
         }
@@ -464,7 +464,7 @@ struct BulkActionsView: View {
             Text(errorMessage ?? "")
         }
         .sheet(item: $typed) { item in
-            CommandConfirmationSheet(confirmation: item.confirmation) { approval, notifyingUser in
+            CommandConfirmationSheet(confirmation: item.confirmation, activationLock: item.activationLock) { approval, notifyingUser in
                 perform(item.action, on: item.reports, approval: approval, notifyingUser: notifyingUser,
                         title: item.confirmation.actionTitle)
             }

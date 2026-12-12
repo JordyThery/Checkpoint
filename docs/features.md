@@ -121,6 +121,8 @@ The organization is the right source for three reasons: it knows the live state 
 
 Apple serves this one device at a time, so it is read on selection like warranty coverage rather than in a lookup. A device whose lock state Apple won’t report reads as Unknown rather than as disabled — Apple fails that read for a device reporting an internal-only lock state, and "Disabled" would be the wrong conclusion from a failure.
 
+**Every Wipe confirmation shows it too**, for each device the wipe goes to, whichever product sends the wipe (Jamf Pro, Jamf School or Intune). A wipe doesn’t remove Activation Lock: a device that is locked stays locked to its Apple Account after the wipe, and can’t be set up again until someone signs in with that account or the lock is removed. When any device’s lock is enabled, the confirmation says so before you send. The statuses are read from Apple while the confirmation is open, one device at a time within Apple’s request limit; the confirmation never waits for them, and a device not read yet shows as Unknown. Unknown also means the device isn’t in an added Apple organization, was released from it, or Apple didn’t report a state — never that the lock is off. A status read in the last few minutes, for example in the inspector, is shown without reading it again.
+
 Checkpoint reports the state and nothing more: it never reads or stores a bypass code — those are escrowed with Apple and the MDM — and it offers no way to clear a lock, which neither Apple service exposes in any case.
 
 ## MDM server migration

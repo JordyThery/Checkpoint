@@ -509,6 +509,10 @@ final class LookupModel {
     /// Why a connection's secret couldn't be read from the Keychain, for a
     /// client that needs it when it is made (Jamf School).
     @ObservationIgnored private var secretReadFailures: [UUID: String] = [:]
+    /// Activation Lock statuses read this session, by organization and
+    /// serial (`activationLockKey`), with when; memory only. Nil lock: Apple
+    /// didn't say.
+    @ObservationIgnored var activationLockReads: [String: (lock: ABMActivationLock?, at: Date)] = [:]
 
     /// What a demo connection's client uses instead of the Keychain and the
     /// network; nil for a saved connection, which never gets one.
@@ -2010,7 +2014,10 @@ final class LookupModel {
     func activationLock(for report: DeviceReport) async throws -> ABMActivationLock? {
         guard let info = report.abm.value, !info.isReleased,
               let abm = clientForOrg(of: info) else { return nil }
-        return try await abm.activationLock(serial: report.serial)
+        let lock = try await abm.activationLock(serial: report.serial)
+        // kept a few minutes for a Wipe confirmation (`recentActivationLock`)
+        activationLockReads[Self.activationLockKey(report)] = (lock, Date())
+        return lock
     }
 
     /// Whether the device's organization serves audit events: Apple Business

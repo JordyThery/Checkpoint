@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.13.0 — 2026-12-12
+
+- Every Wipe confirmation shows each device’s Activation Lock, read from Apple Business or Apple School Manager, and warns when it is enabled: the device stays locked to its Apple Account after the wipe. A device Apple doesn’t report on reads as Unknown, never as off. The statuses fill in while the confirmation is open; it never waits for them.
+
 ## 2.12.0 — 2026-12-03
 
 - Restart and Shut Down for Macs on Jamf Pro, directly and over the Platform API. Restart can instead ask the Mac’s user to restart (macOS 11.4 and later), an option in its confirmation that is off by default; the activity log says which was sent.
