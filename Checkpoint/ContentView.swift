@@ -123,6 +123,8 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Checkpoint")
+            // The Apple organization and the MDM connection in use
+            .navigationSubtitle(model.windowSubtitle)
             .searchable(text: $searchText, placement: .toolbar, prompt: "Serial, name or asset tag")
             .searchFocused($searchFocused)
             .toolbar {

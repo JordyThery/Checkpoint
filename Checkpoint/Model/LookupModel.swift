@@ -969,6 +969,16 @@ final class LookupModel {
         selectedABMOrg ?? abmOrgs.first
     }
 
+    /// The main window's subtitle (decided by Jordy, 2026-12-12): the Apple
+    /// organization and the MDM connection a lookup reads, as the toolbar
+    /// chooses them ("Contoso · Lab Jamf", "All Organizations · All
+    /// Connections"); empty when nothing is configured.
+    var windowSubtitle: String {
+        let apple = readsAllABMOrgs ? appleAll.title : (selectedABMOrg ?? abmOrgsInScope.first)?.displayName
+        let mdm = readsAllConnections ? mdmAll.title : (selectedConnection ?? mdmConnections.first)?.displayName
+        return [apple, mdm].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     /// True when a lookup is reading more than one organization, which adds
     /// the Organization column and restricts the Apple actions.
     var readsAllABMOrgs: Bool {
