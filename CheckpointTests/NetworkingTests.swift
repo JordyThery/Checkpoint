@@ -173,8 +173,14 @@ struct JamfProTests {
             try await jamf.verify()
             Issue.record("signed in")
         } catch {
-            #expect(error.localizedDescription.hasPrefix("Sign-in failed: HTTP 401 Unauthorized"))
+            // JTKit 1.16.0: one plain sentence; the HTTP status and the
+            // server's words stay in the technical message
+            #expect(error.localizedDescription.hasPrefix(method == .usernamePassword
+                ? "Sign-in failed: the username or password isn’t accepted."
+                : "Sign-in failed: the client ID or secret isn’t accepted."))
             #expect(error.localizedDescription.contains(hint))
+            let technical = (error as? JamfPlatform.APIError)?.technicalMessage()
+            #expect(technical?.hasPrefix("Sign-in failed: HTTP 401 Unauthorized") == true)
             if method != .platformGateway {
                 #expect(!error.localizedDescription.contains("region"))
             }
