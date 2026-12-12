@@ -264,11 +264,26 @@ final class DemoSmokeUITests: JTKitUITestCase {
 
     /// The Device menu offers the inspector's actions, through the same confirmation.
     func test16DeviceMenu() {
+        // the window's subtitle names the organization and connection in use
+        let subtitle = app.descendants(matching: .any).matching(NSPredicate(
+            format: "(label CONTAINS %@ OR value CONTAINS %@) AND (label CONTAINS 'Demo' OR value CONTAINS 'Demo' OR label CONTAINS 'All' OR value CONTAINS 'All')",
+            " · ", " · ")).firstMatch
+        XCTAssertTrue(subtitle.waitForExistence(timeout: 10), "The window has no subtitle with the organization and connection")
+        // nothing selected: the menu keeps its items, dimmed
+        tap(app.menuBars.menuBarItems["Device"], timeout: 10)
+        let idleWipe = app.menuItems["Wipe Computer"].firstMatch
+        XCTAssertTrue(idleWipe.exists, "The Device menu drops its items with nothing selected")
+        XCTAssertFalse(idleWipe.isEnabled, "Wipe Computer is offered with nothing selected")
+        app.typeKey(.escape, modifierFlags: [])
         lookUp([mac1])
         select(mac1)
         tap(app.menuBars.menuBarItems["Device"], timeout: 10)
         XCTAssertTrue(app.menuItems["Open in Jamf Pro"].firstMatch.exists, "The Device menu has no Open in Jamf Pro")
         XCTAssertTrue(app.menuItems["Unassign from MDM Server"].firstMatch.exists, "The Device menu has no Apple actions")
+        // a command that doesn't apply to a Mac is listed, dimmed
+        let lockDevice = app.menuItems["Lock Device"].firstMatch
+        XCTAssertTrue(lockDevice.exists, "The Device menu hides a command that doesn't apply")
+        XCTAssertFalse(lockDevice.isEnabled, "Lock Device is offered for a Mac")
         tap(app.menuItems["Send Blank Push"].firstMatch)
         tap(dialogButton("Send Blank Push"), timeout: 10)
         XCTAssertTrue(anyContaining("sent to \(mac1)").waitForExistence(timeout: 30), "The status bar doesn't say the command was sent")
@@ -327,11 +342,14 @@ final class DemoSmokeUITests: JTKitUITestCase {
     func test19AppleLockComputer() {
         lookUp([builtInMac])
         select(builtInMac)
-        XCTAssertTrue(any("Device Commands").waitForExistence(timeout: 20), "The inspector has no Device Commands")
+        XCTAssertTrue(any("MDM Commands").waitForExistence(timeout: 20), "The inspector has no MDM Commands")
         tap(app.buttons["Lock Computer…"].firstMatch, timeout: 20)
         let sheet = app.sheets.firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Lock Computer opened no sheet")
-        XCTAssertTrue(anyContaining("Contoso (Demo)").waitForExistence(timeout: 10), "The sheet doesn't name the organization")
+        // in the sheet: the window's subtitle names the organization too
+        let named = sheet.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ OR value CONTAINS %@", "Contoso (Demo)", "Contoso (Demo)")).firstMatch
+        XCTAssertTrue(named.waitForExistence(timeout: 10), "The sheet doesn't name the organization")
         tap(sheetButton("Lock Computer"))
         XCTAssertTrue(anyContaining("Lock Computer: 1 acknowledged").waitForExistence(timeout: 60),
                       "The status bar doesn't show Apple's status")

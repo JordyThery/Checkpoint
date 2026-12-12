@@ -25,6 +25,8 @@ struct DeviceDetailView: View {
     /// Jamf School location, that product's equivalent of a site.
     @State private var locationSelection: String?
     @State private var isWorking = false
+    /// Check Again is reading: its button shows a spinner.
+    @State private var isCheckingAgain = false
     /// Raised by a failed read's Try Again: the inspector's reads run again.
     @State private var readAttempt = 0
     @State private var errorMessage: String?
@@ -271,7 +273,7 @@ struct DeviceDetailView: View {
             } else if let info = report.mdm.value, info.managedByApple, !model.commands(for: report).isEmpty {
                 // Apple Business's built-in device management (2.13.0): its
                 // commands, and the last one's status with Check Again.
-                Section("Device Commands") {
+                Section("MDM Commands") {
                     lastAppleCommandRow
                     commandButtons(info)
                 }
@@ -291,7 +293,8 @@ struct DeviceDetailView: View {
         .formStyle(.grouped)
         .disabled(isWorking)
         .overlay {
-            if isWorking { WorkingOverlay() }
+            // Check Again shows its own spinner, on the button
+            if isWorking && !isCheckingAgain { WorkingOverlay() }
         }
         .onAppear(perform: syncSelections)
         // The Device menu offers the same actions.
@@ -1471,12 +1474,7 @@ struct DeviceDetailView: View {
             // encrypting, or when the state cannot be read, the key may still
             // exist, so the button stays available.
             let noKeyExpected = info.encryption?.isEncrypted == false
-            Button("Show FileVault Recovery Key") {
-                reveal(title: "FileVault Recovery Key") {
-                    let key = try await model.fileVaultRecoveryKey(for: report)
-                    return (key.personalRecoveryKey, key.validityStatus.map { "Key status: \($0)" })
-                }
-            }
+            Button("Show FileVault Recovery Key", action: showFileVaultKey)
             .disabled(noKeyExpected)
             .help(noKeyExpected ? "FileVault isn’t enabled on this Mac." : "")
             .accessibilityHint(noKeyExpected ? "FileVault isn’t enabled on this Mac." : "")
@@ -1485,16 +1483,8 @@ struct DeviceDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Button("Show Recovery Lock Password") {
-                reveal(title: "Recovery Lock Password") {
-                    (try await model.recoveryLockPassword(for: report), nil)
-                }
-            }
-            Button("Show Device Lock PIN") {
-                reveal(title: "Device Lock PIN") {
-                    (try await model.deviceLockPIN(for: report), "Set when the Mac was locked through Jamf Pro.")
-                }
-            }
+            Button("Show Recovery Lock Password", action: showRecoveryLock)
+            Button("Show Device Lock PIN", action: showLockPIN)
         }
         // Destructive action last, matching Release in the Apple block.
         Button(model.product(for: report).removeRecordAction, role: .destructive) { pending = .deleteRecord }
@@ -1643,6 +1633,26 @@ struct DeviceDetailView: View {
 
     /// Fetches a secret and shows it in a sheet. Nothing is retained after the
     /// sheet is dismissed.
+    // The three secrets, from their buttons or the Device menu.
+    private func showFileVaultKey() {
+        reveal(title: "FileVault Recovery Key") {
+            let key = try await model.fileVaultRecoveryKey(for: report)
+            return (key.personalRecoveryKey, key.validityStatus.map { "Key status: \($0)" })
+        }
+    }
+
+    private func showRecoveryLock() {
+        reveal(title: "Recovery Lock Password") {
+            (try await model.recoveryLockPassword(for: report), nil)
+        }
+    }
+
+    private func showLockPIN() {
+        reveal(title: "Device Lock PIN") {
+            (try await model.deviceLockPIN(for: report), "Set when the Mac was locked through Jamf Pro.")
+        }
+    }
+
     private func reveal(title: String, _ fetch: @escaping () async throws -> (String, String?)) {
         isWorking = true
         Task {
@@ -1670,33 +1680,91 @@ struct DeviceDetailView: View {
     }
 
     /// The inspector's actions for the Device menu: the same buttons, the
-    /// same confirmations, dimmed when the button is.
+    /// same confirmations, dimmed when the button is. Only what the
+    /// inspector shows is filled in; the menu dims the rest
+    /// (`DeviceMenuCatalog`).
     private var deviceMenu: DeviceActions {
         var actions = DeviceActions()
         actions.appleTitle = appleSectionTitle
-        actions.commandsTitle = model.isAppleManagedSelection([report]) ? "Device Commands" : "MDM Commands"
+        actions.recordTitle = mdmSectionTitle
         if let info = report.abm.value, !info.isReleased {
             let releaseUnavailable = model.releaseUnavailabilityReason(for: [report])
-            actions.apple = [
-                DeviceMenuItem(id: "apply", title: "Apply MDM Assignment",
-                               action: mdmSelection == info.mdmServerID ? nil : { pending = .applyMDM }),
-                DeviceMenuItem(id: "unassign", title: "Unassign from MDM Server",
-                               action: info.mdmServerID == nil ? nil : { pending = .unassignMDM }),
-                DeviceMenuItem(id: "release", title: "Release from \(info.orgName ?? model.abmKind.label)", isDestructive: true,
-                               action: releaseUnavailable == nil ? { pending = .release } : nil),
-            ]
+            actions.add(DeviceMenuItem(id: "apply", title: "Apply MDM Assignment",
+                                       action: mdmSelection == info.mdmServerID ? nil : { pending = .applyMDM }))
+            actions.add(DeviceMenuItem(id: "unassign", title: "Unassign from MDM Server",
+                                       action: info.mdmServerID == nil ? nil : { pending = .unassignMDM }))
+            if info.device.hasActiveMigration {
+                actions.add(DeviceMenuItem(id: "updateDeadline", title: "Update Deadline", action: { pending = .updateDeadline }))
+                actions.add(DeviceMenuItem(id: "cancelMigration", title: "Cancel Migration", isDestructive: true,
+                                           action: { pending = .cancelMigration }))
+            } else if info.device.isMdmMigrationCapable == true {
+                actions.add(DeviceMenuItem(id: "scheduleMigration", title: "Assign with Migration Deadline",
+                                           action: mdmSelection == nil || mdmSelection == info.mdmServerID
+                                               ? nil : { pending = .scheduleMigration }))
+            }
+            actions.add(DeviceMenuItem(id: "release", title: "Release from \(info.orgName ?? model.abmKind.label)", isDestructive: true,
+                                       action: releaseUnavailable == nil ? { pending = .release } : nil))
+        }
+        if let info = report.mdm.value, !info.managedByApple {
+            recordMenuItems(info, into: &actions)
+        }
+        for other in report.otherRecords {
+            let product = model.connection(for: other)?.product ?? .jamfPro
+            let place = model.connection(for: other)?.displayName ?? "another connection"
+            actions.otherRecords.append(DeviceMenuItem(id: String(describing: other.key), title: "\(product.removeRecordAction) on \(place)",
+                                                       isDestructive: true, action: { pending = .removeOtherRecord(other) }))
         }
         if report.mdm.value != nil {
             let product = model.commandProduct(for: [report])
-            actions.commands = model.commands(for: report).map { command in
+            for command in model.commands(for: report) {
                 let unavailable = commandUnavailable(command)
                 let opensSheet = model.commandConfirmation(command, reports: [report])?.opensSheet == true
-                return DeviceMenuItem(id: command.rawValue, title: command.title(on: product) + (opensSheet ? "…" : ""),
-                                      isDestructive: command.isDestructive,
-                                      action: unavailable == nil ? { requestCommand(command) } : nil)
+                actions.add(DeviceMenuItem(id: command.rawValue, title: command.title(on: product) + (opensSheet ? "…" : ""),
+                                           isDestructive: command.isDestructive,
+                                           action: unavailable == nil ? { requestCommand(command) } : nil))
+            }
+            if let record = model.lastAppleCommand(for: report) {
+                actions.add(DeviceMenuItem(id: "checkAgain", title: "Check \(record.title) Again", action: { checkAgain() }))
             }
         }
         return actions
+    }
+
+    /// The MDM section's record changes, secrets and removal, for the Device
+    /// menu: shown and dimmed as the section's buttons are.
+    private func recordMenuItems(_ info: ManagedDeviceInfo, into actions: inout DeviceActions) {
+        let capabilities = model.capabilities(for: report)
+        if capabilities.contains(.sites), !model.sites(for: report).isEmpty {
+            actions.add(DeviceMenuItem(id: "applySite", title: "Apply Site",
+                                       action: siteSelection == (info.siteID ?? "-1") ? nil : { pending = .applySite }))
+        }
+        if capabilities.contains(.locations), !model.locations(for: report).isEmpty {
+            actions.add(DeviceMenuItem(id: "applyLocation", title: "Apply Location",
+                                       action: locationSelection == nil || locationSelection == info.locationID
+                                           ? nil : { pending = .applyLocation }))
+        }
+        if capabilities.contains(.prestageScope), info.prestageReadError == nil {
+            actions.add(DeviceMenuItem(id: info.kind == .computer ? "applyComputerPrestage" : "applyMobilePrestage",
+                                       title: "Apply PreStage",
+                                       action: prestageSelection == info.prestageID ? nil : { pending = .applyPrestage }))
+        }
+        if capabilities.contains(.assetTag) {
+            let tagChanged = assetTagField.trimmingCharacters(in: .whitespaces) != (info.assetTag ?? "")
+            actions.add(DeviceMenuItem(id: "applyAssetTag", title: "Apply Asset Tag",
+                                       action: tagChanged ? { pending = .applyAssetTag } : nil))
+        }
+        if capabilities.contains(.recoverySecrets), info.kind == .computer {
+            let noKeyExpected = info.encryption?.isEncrypted == false
+            actions.add(DeviceMenuItem(id: "showFileVaultKey", title: "Show FileVault Recovery Key",
+                                       action: noKeyExpected ? nil : { showFileVaultKey() }))
+            actions.add(DeviceMenuItem(id: "showRecoveryLock", title: "Show Recovery Lock Password", action: { showRecoveryLock() }))
+            actions.add(DeviceMenuItem(id: "showLockPIN", title: "Show Device Lock PIN", action: { showLockPIN() }))
+        }
+        actions.localAdmins = localAdmins.map { account in
+            DeviceMenuItem(id: account.id, title: account.username, action: { pending = .viewLocalAdminPassword(account) })
+        }
+        actions.add(DeviceMenuItem(id: "removeRecord", title: model.product(for: report).removeRecordAction, isDestructive: true,
+                                   action: { pending = .deleteRecord }))
     }
 
     /// Why the command is dimmed for this device, or nil: the route or
@@ -1750,14 +1818,24 @@ struct DeviceDetailView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            Button("Check Again") {
-                run(failure: "Couldn’t Check the Command") {
-                    let outcome = try await model.checkAppleCommandAgainReport(for: report)
-                    model.report(outcome.message ?? "", incomplete: outcome.incomplete, for: [report.serial])
-                }
+            Button(action: checkAgain) {
+                CheckAgainLabel(isChecking: isCheckingAgain)
             }
             .help("Reads the command’s status from Apple Business once more. Nothing is sent to the device.")
             .accessibilityLabel("Check \(record.title) Again")
+            .accessibilityValue(isCheckingAgain ? "Reading" : "")
+        }
+    }
+
+    /// One status read of the last Apple Business command, nothing sent:
+    /// from its button (which shows a spinner meanwhile) or the Device menu.
+    private func checkAgain() {
+        guard !isWorking else { return }
+        isCheckingAgain = true
+        run(failure: "Couldn’t Check the Command") {
+            defer { isCheckingAgain = false }
+            let outcome = try await model.checkAppleCommandAgainReport(for: report)
+            model.report(outcome.message ?? "", incomplete: outcome.incomplete, for: [report.serial])
         }
     }
 

@@ -17,6 +17,8 @@ struct BulkActionsView: View {
     /// Jamf School location, that product's equivalent of a site.
     @State private var locationSelection: BulkChoice = .none
     @State private var isWorking = false
+    /// Check Again is reading: its button shows a spinner.
+    @State private var isCheckingAgain = false
     /// The failure alert's title for the action that failed.
     @State private var failureTitle: String?
     @State private var errorMessage: String?
@@ -322,15 +324,9 @@ struct BulkActionsView: View {
         Button(
             counted(actionProduct.removeRecordAction, managedCount,
                     opensSheet: model.deleteConfirmation(reports: reports)?.needsTyping == true),
-            role: .destructive
-        ) {
-            guard let confirmation = model.deleteConfirmation(reports: reports) else { return }
-            if confirmation.needsTyping {
-                typed = TypedConfirmation(confirmation: confirmation, action: .deleteRecord, reports: reports)
-            } else {
-                ask(.deleteRecord)
-            }
-        }
+            role: .destructive,
+            action: requestDelete
+        )
         .disabled(managedCount == 0)
     }
 
@@ -345,34 +341,127 @@ struct BulkActionsView: View {
     }
 
     /// The bulk inspector's actions for the Device menu: the same buttons,
-    /// titles and confirmations, dimmed when the button is.
+    /// titles and confirmations, dimmed when the button is. Only what the
+    /// inspector shows is filled in; the menu dims the rest
+    /// (`DeviceMenuCatalog`).
     private var deviceMenu: DeviceActions {
         var actions = DeviceActions()
         actions.appleTitle = model.appleScopeLabel
-        actions.commandsTitle = commandsTitle
-        if abmCount > 0 {
+        actions.recordTitle = actionConnection?.product.label ?? model.mdmScopeLabel
+        if abmCount > 0, model.appleActionOrg(for: reports) != nil {
             let releaseUnavailable = model.releaseUnavailabilityReason(for: reports)
             let releaseFrom = model.appleActionOrg(for: reports)?.displayName ?? model.appleScopeLabel
             let applies = mdmSelection != .mixed && mdmSelection != currentMDMState
-            actions.apple = [
-                DeviceMenuItem(id: "apply", title: counted("Apply MDM Assignment", abmCount),
-                               action: applies ? { ask(.applyMDM) } : nil),
-                DeviceMenuItem(id: "unassign", title: counted("Unassign from MDM Server", assignedCount),
-                               action: assignedCount > 0 ? { ask(.unassignMDM) } : nil),
-                DeviceMenuItem(id: "release", title: counted("Release from \(releaseFrom)", abmCount), isDestructive: true,
-                               action: releaseUnavailable == nil ? { ask(.release) } : nil),
-            ]
+            actions.add(DeviceMenuItem(id: "apply", title: counted("Apply MDM Assignment", abmCount),
+                                       action: applies ? { ask(.applyMDM) } : nil))
+            actions.add(DeviceMenuItem(id: "unassign", title: counted("Unassign from MDM Server", assignedCount),
+                                       action: assignedCount > 0 ? { ask(.unassignMDM) } : nil))
+            if migratableCount > 0 {
+                let schedules = mdmSelection.appliedID != nil && mdmSelection != .mixed && mdmSelection != currentMDMState
+                actions.add(DeviceMenuItem(id: "scheduleMigration", title: counted("Assign with Migration Deadline", migratableCount),
+                                           action: schedules ? { ask(.scheduleMigration) } : nil))
+            }
+            if migratingCount > 0 {
+                actions.add(DeviceMenuItem(id: "updateDeadline", title: counted("Update Deadline", migratingCount),
+                                           action: { ask(.updateDeadline) }))
+                actions.add(DeviceMenuItem(id: "cancelMigration", title: counted("Cancel Migration", migratingCount),
+                                           isDestructive: true, action: { ask(.cancelMigration) }))
+            }
+            actions.add(DeviceMenuItem(id: "release", title: counted("Release from \(releaseFrom)", abmCount), isDestructive: true,
+                                       action: releaseUnavailable == nil ? { ask(.release) } : nil))
+        }
+        if model.mdmActionUnavailableReason(for: reports) == nil, managedCount > 0 || computerCount > 0 || mobileCount > 0 {
+            recordMenuItems(into: &actions)
+        }
+        if !staleEntries.isEmpty {
+            let opensSheet = model.staleRemovalConfirmation(reports: reports).needsTyping
+            actions.add(DeviceMenuItem(id: "removeStaleRecords",
+                                       title: counted("Remove Stale Records", staleEntries.count, opensSheet: opensSheet),
+                                       isDestructive: true, action: { requestStaleRemoval() }))
         }
         let product = commandProduct
-        actions.commands = MDMCommand.allInDisplayOrder.filter { commandCount($0) > 0 }.map { command in
+        for command in MDMCommand.allInDisplayOrder where commandCount(command) > 0 {
             let unavailable = commandUnavailable(command)
             let opensSheet = model.commandConfirmation(command, reports: reports)?.opensSheet == true
-            return DeviceMenuItem(id: command.rawValue,
-                                  title: counted(command.title(on: product), commandCount(command), opensSheet: opensSheet),
-                                  isDestructive: command.isDestructive,
-                                  action: unavailable == nil ? { requestCommand(command) } : nil)
+            actions.add(DeviceMenuItem(id: command.rawValue,
+                                       title: counted(command.title(on: product), commandCount(command), opensSheet: opensSheet),
+                                       isDestructive: command.isDestructive,
+                                       action: unavailable == nil ? { requestCommand(command) } : nil))
+        }
+        if let record = model.sharedAppleCommand(for: reports) {
+            actions.add(DeviceMenuItem(id: "checkAgain", title: "Check \(record.title) Again", action: { checkAgain() }))
         }
         return actions
+    }
+
+    /// The MDM section's record changes and removal, for the Device menu:
+    /// shown and dimmed as the section's buttons are.
+    private func recordMenuItems(into actions: inout DeviceActions) {
+        let capabilities = actionConnection?.capabilities ?? model.mdmCapabilities
+        if capabilities.contains(.sites), managedCount > 0, !actionSites.isEmpty {
+            let applies = siteSelection != .mixed && siteSelection != currentSiteState && siteMoveCount > 0
+            actions.add(DeviceMenuItem(id: "applySite", title: counted("Apply Site", siteMoveCount),
+                                       action: applies ? { ask(.applySite) } : nil))
+        }
+        if capabilities.contains(.locations), managedCount > 0, !actionLocations.isEmpty {
+            let applies = locationSelection.appliedID != nil && locationSelection != .mixed
+                && locationSelection != currentLocationState && locationMoveCount > 0
+            actions.add(DeviceMenuItem(id: "applyLocation", title: counted("Apply Location", locationMoveCount),
+                                       action: applies ? { ask(.applyLocation) } : nil))
+        }
+        if capabilities.contains(.prestageScope) {
+            if computerCount > 0 {
+                let applies = computerPrestageSelection != .mixed
+                    && computerPrestageSelection != currentPrestageState(kind: .computer) && prestageMoveCount(.computer) > 0
+                actions.add(DeviceMenuItem(id: "applyComputerPrestage",
+                                           title: counted("Apply Computer PreStage", prestageMoveCount(.computer)),
+                                           action: applies ? { ask(.applyComputerPrestage) } : nil))
+            }
+            if mobileCount > 0 {
+                let applies = mobilePrestageSelection != .mixed
+                    && mobilePrestageSelection != currentPrestageState(kind: .mobileDevice) && prestageMoveCount(.mobileDevice) > 0
+                actions.add(DeviceMenuItem(id: "applyMobilePrestage",
+                                           title: counted("Apply Mobile Device PreStage", prestageMoveCount(.mobileDevice)),
+                                           action: applies ? { ask(.applyMobilePrestage) } : nil))
+            }
+        }
+        actions.add(DeviceMenuItem(
+            id: "removeRecord",
+            title: counted(actionProduct.removeRecordAction, managedCount,
+                           opensSheet: model.deleteConfirmation(reports: reports)?.needsTyping == true),
+            isDestructive: true, action: managedCount > 0 ? { requestDelete() } : nil))
+    }
+
+    /// Removing the records: the typed sheet or the dialog, from the button
+    /// or the Device menu.
+    private func requestDelete() {
+        guard let confirmation = model.deleteConfirmation(reports: reports) else { return }
+        if confirmation.needsTyping {
+            typed = TypedConfirmation(confirmation: confirmation, action: .deleteRecord, reports: reports)
+        } else {
+            ask(.deleteRecord)
+        }
+    }
+
+    /// Removing the stale records, from the button or the Device menu.
+    private func requestStaleRemoval() {
+        let confirmation = model.staleRemovalConfirmation(reports: reports)
+        if confirmation.needsTyping {
+            typed = TypedConfirmation(confirmation: confirmation, action: .removeStaleRecords, reports: reports)
+        } else {
+            ask(.removeStaleRecords)
+        }
+    }
+
+    /// One status read of the devices' last Apple Business command, nothing
+    /// sent: from its button (which shows a spinner meanwhile) or the menu.
+    private func checkAgain() {
+        guard !isWorking else { return }
+        isCheckingAgain = true
+        runOutcome(failure: "Couldn’t Check the Command") {
+            defer { isCheckingAgain = false }
+            return try await model.checkAppleCommandAgain(for: reports)
+        }
     }
 
     @ViewBuilder
@@ -429,14 +518,7 @@ struct BulkActionsView: View {
                     // follows each record home, which is the point.
                     let opensSheet = model.staleRemovalConfirmation(reports: reports).needsTyping
                     Button(counted("Remove Stale Records", staleEntries.count, opensSheet: opensSheet),
-                           role: .destructive) {
-                        let confirmation = model.staleRemovalConfirmation(reports: reports)
-                        if confirmation.needsTyping {
-                            typed = TypedConfirmation(confirmation: confirmation, action: .removeStaleRecords, reports: reports)
-                        } else {
-                            ask(.removeStaleRecords)
-                        }
-                    }
+                           role: .destructive, action: requestStaleRemoval)
                 }
             }
             // only when one of the commands reaches a selected device
@@ -450,7 +532,8 @@ struct BulkActionsView: View {
         // progress), and a count confirmed now could be stale when sent.
         .disabled(isWorking || model.isLoading)
         .overlay {
-            if isWorking { WorkingOverlay() }
+            // Check Again shows its own spinner, on the button
+            if isWorking && !isCheckingAgain { WorkingOverlay() }
         }
         .onAppear(perform: syncSelections)
         // Server-wide and cached for the session; without it the PreStage
@@ -493,9 +576,8 @@ struct BulkActionsView: View {
         }
     }
 
-    private var commandsTitle: String {
-        model.isAppleManagedSelection(reports) ? "Device Commands" : "MDM Commands"
-    }
+    /// "MDM Commands" everywhere, Apple Business included (decided by Jordy, 2026-12-12).
+    private var commandsTitle: String { "MDM Commands" }
 
     @ViewBuilder
     private var commandsSection: some View {
@@ -534,13 +616,12 @@ struct BulkActionsView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            Button("Check Again") {
-                runOutcome(failure: "Couldn’t Check the Command") {
-                    try await model.checkAppleCommandAgain(for: reports)
-                }
+            Button(action: checkAgain) {
+                CheckAgainLabel(isChecking: isCheckingAgain)
             }
             .help("Reads the command’s status from Apple Business once more. Nothing is sent to the devices.")
             .accessibilityLabel("Check \(record.title) Again")
+            .accessibilityValue(isCheckingAgain ? "Reading" : "")
         }
     }
 

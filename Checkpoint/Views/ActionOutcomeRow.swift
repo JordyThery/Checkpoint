@@ -67,3 +67,20 @@ struct WorkingOverlay: View {
     }
     .formStyle(.grouped)
 }
+
+/// Check Again's label: a small spinner beside the title while the status
+/// is read (decided by Jordy, 2026-12-12).
+struct CheckAgainLabel: View {
+    let isChecking: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if isChecking {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityHidden(true)
+            }
+            Text("Check Again")
+        }
+    }
+}

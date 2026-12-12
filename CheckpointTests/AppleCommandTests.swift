@@ -659,9 +659,10 @@ struct AppleCommandHIGTests {
     func menuTitles() {
         var actions = DeviceActions()
         actions.appleTitle = "Apple Business"
-        actions.commandsTitle = "Device Commands"
+        actions.recordTitle = "Jamf Pro"
         #expect(actions.dimmed.appleTitle == "Apple Business")
-        #expect(actions.dimmed.commandsTitle == "Device Commands")
-        #expect(DeviceActions().commandsTitle == "MDM Commands")
+        #expect(actions.dimmed.recordTitle == "Jamf Pro")
+        // the commands are "MDM Commands" everywhere, Apple Business included
+        #expect(actions.dimmed.commandsTitle == "MDM Commands")
     }
 }

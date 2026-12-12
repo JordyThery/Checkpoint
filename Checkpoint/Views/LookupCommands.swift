@@ -1,3 +1,4 @@
+import JTKit
 import SwiftUI
 
 /// What the main window can do now, for the menu bar: each action is nil
@@ -83,22 +84,96 @@ struct DeviceMenuItem: Identifiable {
     let action: (() -> Void)?
 }
 
+/// Every action the Device menu lists, in its fixed order (decided by Jordy,
+/// 2026-12-12): the menu keeps the same items whatever is selected, and dims
+/// the ones that don't apply. The inspectors fill in the titles (product
+/// names, counts) and actions of those they offer (`DeviceActions`).
+enum DeviceMenuCatalog {
+    struct Slot: Identifiable, Hashable {
+        let id: String
+        let title: String
+        var isDestructive = false
+    }
+
+    /// Apple's actions, as the inspector's Apple section.
+    static let apple: [Slot] = [
+        Slot(id: "apply", title: "Apply MDM Assignment"),
+        Slot(id: "unassign", title: "Unassign from MDM Server"),
+        Slot(id: "scheduleMigration", title: "Assign with Migration Deadline"),
+        Slot(id: "updateDeadline", title: "Update Deadline"),
+        Slot(id: "cancelMigration", title: "Cancel Migration", isDestructive: true),
+        Slot(id: "release", title: "Release from Organization", isDestructive: true),
+    ]
+
+    /// The record's changes and secrets, as the inspector's MDM section.
+    static let record: [Slot] = [
+        Slot(id: "applySite", title: "Apply Site"),
+        Slot(id: "applyLocation", title: "Apply Location"),
+        Slot(id: "applyComputerPrestage", title: "Apply Computer PreStage"),
+        Slot(id: "applyMobilePrestage", title: "Apply Mobile Device PreStage"),
+        Slot(id: "applyAssetTag", title: "Apply Asset Tag"),
+        Slot(id: "showFileVaultKey", title: "Show FileVault Recovery Key"),
+        Slot(id: "showRecoveryLock", title: "Show Recovery Lock Password"),
+        Slot(id: "showLockPIN", title: "Show Device Lock PIN"),
+    ]
+
+    /// After the local administrator submenu: the removals, last.
+    static let removal: [Slot] = [
+        Slot(id: "removeRecord", title: "Remove Record", isDestructive: true),
+        Slot(id: "removeStaleRecords", title: "Remove Stale Records", isDestructive: true),
+    ]
+
+    /// "View Local Administrator Password" and "Remove Other Records": one
+    /// item per account or record, so submenus.
+    static let localAdminsTitle = "View Local Administrator Password"
+    static let otherRecordsTitle = "Remove Record on Another Connection"
+
+    /// Every command Checkpoint sends, in the inspectors' order, then Check
+    /// Again for the last command sent through Apple Business.
+    static let commands: [Slot] = MDMCommand.allInDisplayOrder.map {
+        Slot(id: $0.rawValue, title: $0.title, isDestructive: $0.isDestructive)
+    } + [Slot(id: "checkAgain", title: "Check Last Command Again")]
+
+    /// Every item's ID, in menu order (tests).
+    static var allIDs: [String] {
+        apple.map(\.id) + record.map(\.id) + ["localAdmins"] + removal.map(\.id) + ["otherRecords"] + commands.map(\.id)
+    }
+}
+
 /// The selected device's (or devices') actions, published by the inspector.
 struct DeviceActions {
-    var apple: [DeviceMenuItem] = []
-    var commands: [DeviceMenuItem] = []
-    /// The sections' headings, as the inspector names them ("Apple Business",
-    /// "Device Commands"), so menu and inspector say the same.
+    /// The actions the inspector offers now, by `DeviceMenuCatalog` ID.
+    /// Missing, or with a nil action: dimmed.
+    var items: [String: DeviceMenuItem] = [:]
+    /// One per managed local administrator account (single device).
+    var localAdmins: [DeviceMenuItem] = []
+    /// One per record on another connection (single device).
+    var otherRecords: [DeviceMenuItem] = []
+    /// The sections' headings, as the inspector names them ("Apple
+    /// Business", "Jamf Pro"), so menu and inspector say the same.
     var appleTitle = "Apple"
-    var commandsTitle = "MDM Commands"
+    var recordTitle = "MDM"
+    let commandsTitle = "MDM Commands"
+
+    mutating func add(_ item: DeviceMenuItem) { items[item.id] = item }
+
+    /// What the menu shows for a slot: the inspector's title and action, or
+    /// the catalog's title, dimmed.
+    func item(for slot: DeviceMenuCatalog.Slot) -> DeviceMenuItem {
+        items[slot.id] ?? DeviceMenuItem(id: slot.id, title: slot.title, isDestructive: slot.isDestructive, action: nil)
+    }
 
     /// The same items, all dimmed: while an action runs, or while a lookup
     /// or a refresh is still changing the rows they act on.
     var dimmed: DeviceActions {
-        func off(_ items: [DeviceMenuItem]) -> [DeviceMenuItem] {
-            items.map { DeviceMenuItem(id: $0.id, title: $0.title, isDestructive: $0.isDestructive, action: nil) }
+        func off(_ item: DeviceMenuItem) -> DeviceMenuItem {
+            DeviceMenuItem(id: item.id, title: item.title, isDestructive: item.isDestructive, action: nil)
         }
-        return DeviceActions(apple: off(apple), commands: off(commands), appleTitle: appleTitle, commandsTitle: commandsTitle)
+        var copy = self
+        copy.items = items.mapValues(off)
+        copy.localAdmins = localAdmins.map(off)
+        copy.otherRecords = otherRecords.map(off)
+        return copy
     }
 }
 
@@ -114,8 +189,12 @@ extension FocusedValues {
     @Entry var openRecords: OpenRecords?
 }
 
-/// The Device menu: Open in…, then the inspector's Apple actions and MDM
-/// commands, each through the inspector's own confirmation.
+/// The Device menu: Open in…, then every inspector action in a fixed order
+/// (`DeviceMenuCatalog`), each through the inspector's own confirmation, and
+/// dimmed when it doesn't apply to the selection, while nothing is selected,
+/// or while an action or a lookup runs. The actions and their confirmations
+/// live in the inspector, so with the inspector hidden they are all dimmed and
+/// the first item shows it.
 struct DeviceCommands: Commands {
     @FocusedValue(\.deviceActions) private var actions
     @FocusedValue(\.openRecords) private var open
@@ -126,26 +205,43 @@ struct DeviceCommands: Commands {
             Button(open?.title ?? "Open Record") { open?.action?() }
                 .keyboardShortcut("o", modifiers: [.command, .option])
                 .disabled(open?.action == nil)
-            Divider()
-            if let actions, !actions.apple.isEmpty || !actions.commands.isEmpty {
-                if !actions.apple.isEmpty {
-                    Section(actions.appleTitle) { items(actions.apple) }
-                }
-                if !actions.commands.isEmpty {
-                    Section(actions.commandsTitle) { items(actions.commands) }
-                }
-            } else if let inspector, inspector.hasSelection, !inspector.isShown {
+            if let inspector, inspector.hasSelection, !inspector.isShown {
                 // the actions come from the inspector, which is hidden
-                Button("Show Inspector to See the Actions") { inspector.toggle() }
-            } else {
-                Button("Select a Device to See Its Actions") {}
-                    .disabled(true)
+                Button("Show Inspector to Use These Actions") { inspector.toggle() }
             }
+            let shown = actions ?? DeviceActions()
+            Section(shown.appleTitle) { items(DeviceMenuCatalog.apple, in: shown) }
+            Section(shown.recordTitle) {
+                items(DeviceMenuCatalog.record, in: shown)
+                // a submenu stays available even when nothing in it is
+                // (menus.md › Submenus): a dimmed line says why
+                Menu(DeviceMenuCatalog.localAdminsTitle) {
+                    submenu(shown.localAdmins, empty: "No Managed Local Administrator Accounts")
+                }
+                items(DeviceMenuCatalog.removal, in: shown)
+                Menu(DeviceMenuCatalog.otherRecordsTitle) {
+                    submenu(shown.otherRecords, empty: "No Records on Other Connections")
+                }
+            }
+            Section(shown.commandsTitle) { items(DeviceMenuCatalog.commands, in: shown) }
         }
     }
 
     @ViewBuilder
-    private func items(_ list: [DeviceMenuItem]) -> some View {
+    private func items(_ slots: [DeviceMenuCatalog.Slot], in actions: DeviceActions) -> some View {
+        ForEach(slots) { slot in
+            let item = actions.item(for: slot)
+            Button(item.title, role: item.isDestructive ? .destructive : nil) { item.action?() }
+                .disabled(item.action == nil)
+        }
+    }
+
+    @ViewBuilder
+    private func submenu(_ list: [DeviceMenuItem], empty: String) -> some View {
+        if list.isEmpty {
+            Button(empty) {}
+                .disabled(true)
+        }
         ForEach(list) { item in
             Button(item.title, role: item.isDestructive ? .destructive : nil) { item.action?() }
                 .disabled(item.action == nil)
