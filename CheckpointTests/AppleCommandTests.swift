@@ -322,6 +322,32 @@ struct AppleCommandSendTests {
         #expect(rig.model.commandInapplicability(.disableLostMode, for: phone) == nil, "offered when unknown")
     }
 
+    @Test("Just enrolled: while Apple's detail is \"not found\", Play Lost Mode Sound and Disable Lost Mode are dimmed")
+    func detailNotFoundYet() async throws {
+        let found = Flag()
+        let rig = AppleCommandRig(appleServer { request in
+            guard request.method == "GET", request.path == "/v1/mdmDevices/R-TESTPHONE02/details" else { return nil }
+            if !found.isOn {
+                return .json(404, #"{"errors":[{"status":"404","code":"NOT_FOUND","title":"The specified resource does not exist"}]}"#)
+            }
+            return .json(200, #"{"data":{"type":"mdmDeviceDetails","id":"TESTPHONE02","attributes":{"lostModeStatus":"ENABLED","isSupervised":true}}}"#)
+        })
+        let phone = try AppleCommandRig.managed("TESTPHONE02", family: "iPhone")
+        #expect(try await rig.model.appleManagementDetail(for: phone) == nil)
+        for command in [MDMCommand.playLostModeSound, .disableLostMode] {
+            #expect(rig.model.commandInapplicability(command, for: phone) == LookupModel.appleDetailMissingReason)
+        }
+        #expect(LookupModel.appleDetailMissingReason
+                == "Apple Business doesn’t have this device’s details yet. This can take a few minutes after enrollment.")
+        // the other commands stay offered: Apple accepts some of them
+        #expect(rig.model.commandInapplicability(.enableLostMode, for: phone) == nil)
+        #expect(rig.model.commandInapplicability(.wipeMobile, for: phone) == nil)
+        found.isOn = true
+        #expect(try await rig.model.appleManagementDetail(for: phone)?.isInLostMode == true)
+        #expect(rig.model.commandInapplicability(.disableLostMode, for: phone) == nil)
+        #expect(rig.model.commandInapplicability(.playLostModeSound, for: phone) == nil)
+    }
+
     @Test("The Wipe confirmation gets the Activation Lock check, as on every product")
     func wipeActivationLock() throws {
         let rig = AppleCommandRig(appleCommandServer())
@@ -396,7 +422,7 @@ struct AppleCommandUnderTestTests {
 @MainActor
 struct LostModeTests {
 
-    @Test("Jamf Pro: Enable, Play Sound and Disable through the Classic API, tied to the connection",
+    @Test("Jamf Pro: Enable, Play Sound and Disable through the MDM command endpoint, tied to the connection",
           arguments: [SavedData.proClientID, SavedData.platformID])
     func jamfPro(connection: UUID) async throws {
         let harness = CommandHarness()
@@ -406,14 +432,19 @@ struct LostModeTests {
         let approval = try confirmation.approve(parameters: .init(message: "Return to the front desk"))
         _ = try await harness.model.sendCommand(.enableLostMode, reports: [iPad], approval: approval)
         let enable = try #require(harness.sent.last)
-        #expect(enable.path.hasSuffix("mobiledevicecommands/command"))
-        #expect(enable.bodyString.contains("<command>EnableLostMode</command>"))
+        // never the Classic API: Jamf Pro 11.28.0 removed Disable Lost Mode from it
+        #expect(enable.path.hasSuffix("v2/mdm/commands"))
+        #expect(enable.bodyString.contains("ENABLE_LOST_MODE"))
         #expect(enable.bodyString.contains("Return to the front desk"))
+        #expect(enable.bodyString.contains("M-12"))
         #expect(await harness.send(.playLostModeSound, [iPad]) == nil)
-        #expect(harness.sent.last?.path.contains("PlayLostModeSound") == true)
+        #expect(harness.sent.last?.path.hasSuffix("v2/mdm/commands") == true)
+        #expect(harness.sent.last?.bodyString.contains("PLAY_LOST_MODE_SOUND") == true)
         #expect(await harness.send(.disableLostMode, [iPad]) == nil)
-        #expect(harness.sent.last?.path.contains("DisableLostMode") == true)
-        #expect(MDMCommand.enableLostMode.privilege(for: .mobileDevice).rawValue == "Send Mobile Device Lost Mode Command")
+        #expect(harness.sent.last?.path.hasSuffix("v2/mdm/commands") == true)
+        #expect(harness.sent.last?.bodyString.contains("DISABLE_LOST_MODE") == true)
+        #expect(MDMCommand.enableLostMode.privileges(for: .mobileDevice).map(\.rawValue)
+                == ["Send Mobile Device Lost Mode Command", "View MDM command information in Jamf Pro API"])
     }
 
     @Test("An unsupervised iPad is dimmed and skipped; the state comes from Jamf Pro's record")
@@ -668,5 +699,15 @@ struct AppleCommandHIGTests {
         #expect(actions.dimmed.recordTitle == "Jamf Pro")
         // the commands are "MDM Commands" everywhere, Apple Business included
         #expect(actions.dimmed.commandsTitle == "MDM Commands")
+    }
+}
+
+/// A switch the fake Apple reads from its own thread.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isOn: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }

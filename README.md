@@ -124,7 +124,7 @@ Checkpoint reads and changes devices only with the permissions you grant it. The
 | View Local Admin Password | Optional. Managed local administrator accounts and their passwords | `GET api/v2/local-admin-password/{id}/accounts`, `GET …/password` |
 | Read User-Initiated Enrollment | Optional. Quoting the password rotation time before a local administrator password is shown, with the next row | `GET api/v2/local-admin-password/settings` |
 | Update Local Admin Password Settings | Optional. Quoting the password rotation time, with the row above | `GET api/v2/local-admin-password/settings` |
-| View MDM command information in Jamf Pro API | Optional. Lock, Restart, Shut Down, Clear Passcode and Send Blank Push | `POST api/v2/mdm/commands`, `POST api/v2/mdm/blank-push` |
+| View MDM command information in Jamf Pro API | Optional. Lock, Restart, Shut Down, Clear Passcode, Lost Mode and Send Blank Push | `POST api/v2/mdm/commands`, `POST api/v2/mdm/blank-push` |
 | Send Computer Remote Lock Command | Optional. Lock Computer | `POST api/v2/mdm/commands` |
 | Send Computer Restart Command | Optional. Restart Computer | `POST api/v2/mdm/commands` |
 | Send Computer Shut Down Command | Optional. Shut Down Computer | `POST api/v2/mdm/commands` |
@@ -134,7 +134,7 @@ Checkpoint reads and changes devices only with the permissions you grant it. The
 | Read Computer Check-In | Optional. Redeploy Jamf Framework, with the row above | `POST api/v1/jamf-management-framework/redeploy/{id}` |
 | Send Mobile Device Remote Lock Command | Optional. Lock Device | `POST api/v2/mdm/commands` |
 | Send Mobile Device Remove Passcode Command | Optional. Clear Passcode | `POST api/v2/mdm/commands` |
-| Send Mobile Device Lost Mode Command | Optional. Enable Lost Mode, Play Lost Mode Sound and Disable Lost Mode | `POST JSSResource/mobiledevicecommands/command` (Enable Lost Mode), `POST …/command/DisableLostMode/id/{id}`, `POST …/command/PlayLostModeSound/id/{id}` |
+| Send Mobile Device Lost Mode Command | Optional. Enable Lost Mode, Play Lost Mode Sound and Disable Lost Mode | `POST api/v2/mdm/commands` |
 | Send Mobile Device Restart Device Command | Optional. Restart Device | `POST api/v2/mdm/commands` |
 | Send Mobile Device Shut Down Command | Optional. Shut Down Device | `POST api/v2/mdm/commands` |
 | Send Mobile Device Remote Wipe Command | Optional. Wipe Device | `POST api/v2/mobile-devices/{id}/erase` |

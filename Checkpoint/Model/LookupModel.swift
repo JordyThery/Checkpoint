@@ -534,6 +534,10 @@ final class LookupModel {
     /// Apple's built-in detail of each device read in this session (Lost
     /// Mode, lock, supervision), for the commands' dimming. Memory only.
     var appleManagedStates: [RecordKey: ABMManagedDeviceDetail] = [:]
+    /// Devices in Apple's built-in management whose detail Apple answered
+    /// "not found" for at the last read: for a few minutes after enrolling,
+    /// Apple refuses commands to them without a reason. Memory only.
+    var appleDetailsMissing: Set<RecordKey> = []
     /// The last command through Apple Business per device, for Check Again
     /// (`appleCommandKey`). Memory only.
     var appleCommandRecords: [String: AppleCommandRecord] = [:]
@@ -749,6 +753,7 @@ final class LookupModel {
         activationLockReads = activationLockReads.filter { !$0.key.hasPrefix(prefix) }
         appleCommandRecords = appleCommandRecords.filter { !$0.key.hasPrefix(prefix) }
         appleManagedStates = appleManagedStates.filter { $0.key.connectionID != id }
+        appleDetailsMissing = appleDetailsMissing.filter { $0.connectionID != id }
         editedConnections.insert(id)
         guard let jamf = jamfClients.removeValue(forKey: id)?.client else { return }
         pendingForget = Task { await jamf.forgetToken() }
@@ -2117,6 +2122,7 @@ final class LookupModel {
               let abm = clientForOrg(of: abmInfo) else { return nil }
         let detail = try await abm.appleManagedDeviceDetails(id: info.recordID)
         appleManagedStates[info.key] = detail
+        if detail == nil { appleDetailsMissing.insert(info.key) } else { appleDetailsMissing.remove(info.key) }
         return detail
     }
 

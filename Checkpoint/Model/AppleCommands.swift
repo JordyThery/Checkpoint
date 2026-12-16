@@ -218,6 +218,12 @@ extension LookupModel {
                     : "\(command.title(on: product)) through Apple Business needs a supervised device."
             }
         }
+        // Apple has no detail for the device yet (just enrolled): it can't be
+        // in Lost Mode, and Apple refuses commands to it without a reason
+        if product == .appleBusiness, command == .disableLostMode || command == .playLostModeSound,
+           appleDetailsMissing.contains(info.key) {
+            return Self.appleDetailMissingReason
+        }
         switch (command, lostModeState(for: report)) {
         case (.enableLostMode, true?): return "The device is already in Lost Mode."
         case (.disableLostMode, false?), (.playLostModeSound, false?): return "The device isn’t in Lost Mode."
@@ -230,6 +236,11 @@ extension LookupModel {
         }
         return nil
     }
+
+    /// Why Play Lost Mode Sound and Disable Lost Mode are dimmed for a
+    /// device Apple has no detail for yet.
+    nonisolated static let appleDetailMissingReason =
+        "Apple Business doesn’t have this device’s details yet. This can take a few minutes after enrollment."
 
     // MARK: What Checkpoint knows of the device
 

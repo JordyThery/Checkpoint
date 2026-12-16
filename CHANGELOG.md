@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Disable Lost Mode works on Jamf Pro 11.28 and later. The three Lost Mode commands now go through Jamf Pro’s MDM command endpoint, directly and over the Platform API, and need the privilege View MDM command information in Jamf Pro API next to Send Mobile Device Lost Mode Command.
+- When Apple Business refuses a command without giving a reason, Checkpoint says so, instead of reporting the command as sent. This happens for a few minutes after a device enrolls.
+- For a device Apple Business doesn’t have details for yet, Play Lost Mode Sound and Disable Lost Mode are dimmed, with the reason.
+
 ## 2.13.0 — 2026-12-12
 
 - Device commands for devices in Apple Business’s built-in device management: Wipe Computer for Macs; Clear Passcode, Enable Lost Mode, Play Lost Mode Sound, Disable Lost Mode and Wipe Device for iPhone and iPad; Wipe Device for Apple Vision Pro, Apple TV and Apple Watch. They are in the inspector, the Device menu and the actions for several devices, and their confirmations name the organization. They need the permission “View and manage devices using built-in device management” in Apple Business.

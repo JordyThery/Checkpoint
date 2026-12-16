@@ -80,7 +80,7 @@ Create an API client under **Settings › API Roles and Clients**, and grant its
 
 ### MDM commands
 
-Each command needs the privilege in the table. Lock, Restart, Shut Down and Clear Passcode go through Jamf Pro’s MDM command endpoint, which also needs **View MDM command information in Jamf Pro API**; so does Send Blank Push.
+Each command needs the privilege in the table. Lock, Restart, Shut Down, Clear Passcode and the three Lost Mode commands go through Jamf Pro’s MDM command endpoint, which also needs **View MDM command information in Jamf Pro API**; so does Send Blank Push.
 
 | Command | Privilege |
 | --- | --- |
@@ -95,7 +95,7 @@ Each command needs the privilege in the table. Lock, Restart, Shut Down and Clea
 | Clear Passcode | Send Mobile Device Remove Passcode Command |
 | Restart Device | Send Mobile Device Restart Device Command |
 | Shut Down Device | Send Mobile Device Shut Down Command |
-| Enable Lost Mode, Play Lost Mode Sound, Disable Lost Mode | Send Mobile Device Lost Mode Command |
+| Enable Lost Mode, Play Lost Mode Sound, Disable Lost Mode | Send Mobile Device Lost Mode Command, View MDM command information in Jamf Pro API |
 | Update Inventory | Send Inventory Requests to Mobile Devices |
 | Renew MDM Profile | Send Command to Renew MDM Profile |
 | Send Blank Push | View MDM command information in Jamf Pro API; Send Declarative Management Command for the entry in the device’s management history |
