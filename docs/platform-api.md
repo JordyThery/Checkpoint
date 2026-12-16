@@ -49,7 +49,7 @@ Permissions are granted per capability on the integration, rather than per privi
 | PreStage filtering per ADE token | `device-enrollment-program-instances:read` |
 | MDM commands, including Restart and Shut Down Computer, except the rows below | `device-actions:execute` |
 | Lock, Wipe, Remove MDM Profile and Update Inventory | `destructive-device-actions:execute` |
-| Enable Lost Mode, Play Lost Mode Sound and Disable Lost Mode (to confirm) | `destructive-device-actions:execute` |
+| Enable Lost Mode, Play Lost Mode Sound and Disable Lost Mode | `device-actions:execute` |
 | Deleting a device record | `destructive-device-actions:execute` |
 | Redeploy Jamf Framework | `device-actions:execute`, `computer-check-in:read` |
 | Restart and Shut Down (iPhone, iPad) | `devices:read` to resolve the device, plus the device actions above |
@@ -64,7 +64,7 @@ Permissions are granted per capability on the integration, rather than per privi
 
 Device compliance takes two scopes because Checkpoint asks two questions: whether the Device Compliance integration is switched on at all, and what it says about a given device. Without `conditional-access:read` the first answer is simply unknown, and the per-device read decides on its own.
 
-The four secrets take four separate scopes, so granting one doesn’t grant the others. Update Inventory is sent through the Classic API’s mobile device command, which the gateway counts as a destructive device action, as it does deleting a device record. The Lost Mode commands go through Jamf Pro’s MDM command endpoint (`/pro/v2/mdm/commands`), like Lock, so they are expected to need the same scope as Lock; that is still to be confirmed on a real tenant.
+The four secrets take four separate scopes, so granting one doesn’t grant the others. Update Inventory is sent through the Classic API’s mobile device command, which the gateway counts as a destructive device action, as it does deleting a device record. The Lost Mode commands go through Jamf Pro’s MDM command endpoint (`/pro/v2/mdm/commands`), like Lock, but the gateway counts them as ordinary device actions, not destructive ones.
 
 ## What the gateway can’t carry
 
