@@ -659,7 +659,8 @@ struct AppleActivityTests {
     @Test("The body of each activity")
     func bodies() async throws {
         let rig = AppleRig(Self.activityServer())
-        let deadline = Date().addingTimeInterval(7 * 24 * 3600)
+        // from the virtual clock: Apple's 90-day limit is checked against it
+        let deadline = rig.time.now.addingTimeInterval(7 * 24 * 3600)
         let id = try await rig.client.submitActivity(.assign, serials: ["A", "B"], mdmServerID: "S1")
         #expect(id == "ACT-1")
         _ = try await rig.client.submitActivity(.unassign, serials: ["A"], mdmServerID: "S1")
@@ -901,7 +902,8 @@ struct AppleWriteTests {
     @Test("Migrations: only capable devices, only devices migrating; the summary names the deadline")
     func migrations() async throws {
         let harness = AppleHarness()
-        let deadline = Date().addingTimeInterval(7 * 24 * 3600)
+        // from the virtual clock: Apple's 90-day limit is checked against it
+        let deadline = harness.time.now.addingTimeInterval(7 * 24 * 3600)
         let capable = try AppleHarness.device("A", extra: #","isMdmMigrationCapable":true"#)
         let migrating = try AppleHarness.device("B", extra: #","mdmMigrationStatus":"REQUESTED""#)
         let plain = try AppleHarness.device("C")

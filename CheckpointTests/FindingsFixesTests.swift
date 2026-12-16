@@ -65,7 +65,8 @@ struct FindingsFixesTests {
     @Test("Schedule Migration skips released devices, as Assign and Unassign do")
     func migrationSkipsReleased() async throws {
         let harness = AppleHarness()
-        let deadline = Date().addingTimeInterval(7 * 24 * 3600)
+        // from the virtual clock: Apple's 90-day limit is checked against it
+        let deadline = harness.time.now.addingTimeInterval(7 * 24 * 3600)
         let capable = try AppleHarness.device("A", extra: #","isMdmMigrationCapable":true"#)
         let released = try AppleHarness.device("B", released: true, extra: #","isMdmMigrationCapable":true"#)
         try await harness.model.scheduleMigration(reports: [capable, released], to: "S2", deadline: deadline)
