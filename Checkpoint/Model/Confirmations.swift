@@ -20,6 +20,19 @@ struct TypedConfirmation: Identifiable {
     let reports: [DeviceReport]
     /// A wipe's Activation Lock check, read while the sheet is open.
     var activationLock: ActivationLockCheck? = nil
+
+    /// What the number typed counts.
+    enum Counting: Equatable {
+        case commandDevices, records, appleDevices
+    }
+
+    var counting: Counting {
+        switch action {
+        case .command(let command): command == .deleteRecord ? .records : .commandDevices
+        case .deleteRecord, .removeStaleRecords: .records
+        case .apple: .appleDevices
+        }
+    }
 }
 
 extension LookupModel {

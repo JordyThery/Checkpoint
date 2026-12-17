@@ -1283,8 +1283,10 @@ final class LookupModel {
     }
 
     func capabilities(for report: DeviceReport) -> MDMCapabilities {
-        // Apple's built-in management is read-only reporting: none of the
-        // capability-gated rows, pickers or commands apply to its records.
+        // Apple's built-in management has no MDM record to change: none of
+        // the capability-gated rows, pickers or MDM commands apply to its
+        // records. Its device commands go through Apple Business instead
+        // (`AppleCommands`).
         if report.mdm.value?.managedByApple == true { return [] }
         // A record whose connection was removed offers nothing to act on.
         if isFromRemovedConnection(report.mdm.value) { return [] }
@@ -1509,6 +1511,11 @@ final class LookupModel {
     }
 
     nonisolated static func deviceCount(_ serials: [String]) -> String { deviceCount(serials.count) }
+
+    /// "1 record" or "3 records", for what a removal did.
+    nonisolated static func recordCount(_ count: Int) -> String {
+        "\(count) record\(count == 1 ? "" : "s")"
+    }
 
     /// Summarizes an action that reports per-device failures rather than
     /// throwing on the first one, so a partial result is not logged as either
@@ -3942,8 +3949,8 @@ final class LookupModel {
             (connectionID: $0.connectionID, state: fetchMDM(target: $0, serial: serial))
         }
         // Apple's built-in management contributes a record like any other
-        // source, in every scope; being read-only, it never contributes an
-        // action.
+        // source, in every scope. It has no MDM record to act on: its
+        // commands go through Apple Business (`AppleCommands`).
         for (orgID, fleet) in context.appleManagedByOrg {
             guard let device = fleet[serial.uppercased()] else { continue }
             states.append((orgID, .found(ManagedDeviceInfo(

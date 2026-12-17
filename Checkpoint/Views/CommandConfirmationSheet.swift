@@ -16,6 +16,9 @@ struct CommandConfirmationSheet: View {
     let confirmation: MDMCommand.Confirmation
     /// A wipe's devices and their Activation Lock (`ActivationLockSection`).
     var activationLock: ActivationLockCheck? = nil
+    /// What the number to type counts (2.14.1): devices a command goes to,
+    /// records removed, or devices an Apple write changes.
+    var counting: TypedConfirmation.Counting = .commandDevices
     /// Called with the confirmation's approval (carrying the PIN, when one
     /// is asked) and whether Restart Computer asks the user, once
     /// everything matches.
@@ -34,6 +37,25 @@ struct CommandConfirmationSheet: View {
     @FocusState private var focused: Field?
     /// The form's content height, measured; nil until laid out.
     @State private var formHeight: CGFloat?
+
+    /// The PIN's footer (2.14.1): Lock Computer's PIN can be looked up in
+    /// Jamf Pro afterward; a wiped Mac's record may be gone by then.
+    static func pinFooter(wipe: Bool, count: Int) -> String {
+        let macs = count == 1 ? "the Mac" : "the Macs"
+        let same = count == 1 ? "" : " Every selected Mac gets the same PIN."
+        return wipe
+            ? "Needed to unlock \(macs) after the erase.\(same) Keep it somewhere safe: Checkpoint doesn’t save it."
+            : "Needed to unlock \(macs) afterward.\(same) You can look it up later with Show Device Lock PIN."
+    }
+
+    /// The number's footer (2.14.1), saying what it counts.
+    static func countFooter(_ counting: TypedConfirmation.Counting, count: Int, action: String) -> String {
+        switch counting {
+        case .commandDevices: "Type \(count) to confirm that the command goes to \(count) devices."
+        case .records: "Type \(count) to confirm: \(action), \(count) records."
+        case .appleDevices: "Type \(count) to confirm: \(action), \(count) devices."
+        }
+    }
 
     /// The tallest the form gets, so the sheet fits a 13-inch screen with
     /// its title and buttons.
@@ -127,15 +149,16 @@ struct CommandConfirmationSheet: View {
                         SecureField("Confirm PIN", text: $pinAgain, prompt: Text("6 digits"))
                             .focused($focused, equals: .pinAgain)
                     } footer: {
-                        Text("Needed to unlock the Mac afterward. Every selected Mac gets the same PIN; you can look it up later with Show Device Lock PIN.")
+                        Text(Self.pinFooter(wipe: confirmation.command?.isWipe == true, count: confirmation.deviceCount))
                     }
                 }
                 if let count = confirmation.typedCount {
                     Section {
-                        TextField("Number of devices", text: $typedCount, prompt: Text("Type \(count)"))
+                        TextField(counting == .records ? "Number of records" : "Number of devices", text: $typedCount,
+                                  prompt: Text("Type \(count)"))
                             .focused($focused, equals: .count)
                     } footer: {
-                        Text("Type \(count) to confirm that the command goes to \(count) devices.")
+                        Text(Self.countFooter(counting, count: count, action: confirmation.actionTitle))
                     }
                 }
             }

@@ -138,7 +138,7 @@ struct DeviceDetailView: View {
 
 
     /// What Apple's built-in management reports about the device. Read on
-    /// selection; read-only by nature of the API.
+    /// selection, and again after a command through Apple Business.
     @ViewBuilder
     private var appleManagementRows: some View {
         if let message = appleReadErrors[.management] {
@@ -255,9 +255,9 @@ struct DeviceDetailView: View {
                 }
             }
             Section(mdmSectionTitle) { mdmContent }
-            // Apple's built-in management takes no commands and no record
-            // changes, so its records get the reporting section alone; the
-            // Apple actions above are the ones that apply.
+            // Apple's built-in management takes no record changes, so its
+            // records get the reporting section alone; its commands go
+            // through Apple Business, with the Apple actions above.
             if let info = report.mdm.value, !info.managedByApple {
                 Section { mdmActions(info) }
                     .disabled(actionsDimmed)
@@ -368,7 +368,8 @@ struct DeviceDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .sheet(item: $typed) { item in
-            CommandConfirmationSheet(confirmation: item.confirmation, activationLock: item.activationLock) { approval, notifyingUser in
+            CommandConfirmationSheet(confirmation: item.confirmation, activationLock: item.activationLock,
+                                     counting: item.counting) { approval, notifyingUser in
                 if case .command(let command) = item.action {
                     execute(command, on: item.reports, approval: approval, notifyingUser: notifyingUser)
                 }

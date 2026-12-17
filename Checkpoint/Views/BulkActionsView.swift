@@ -573,7 +573,8 @@ struct BulkActionsView: View {
         .onChange(of: currentSiteState) { _, newValue in siteSelection = newValue }
         .onChange(of: currentLocationState) { _, newValue in locationSelection = newValue }
         .sheet(item: $typed) { item in
-            CommandConfirmationSheet(confirmation: item.confirmation, activationLock: item.activationLock) { approval, notifyingUser in
+            CommandConfirmationSheet(confirmation: item.confirmation, activationLock: item.activationLock,
+                                     counting: item.counting) { approval, notifyingUser in
                 perform(item.action, on: item.reports, approval: approval, notifyingUser: notifyingUser,
                         title: item.confirmation.actionTitle)
             }
@@ -810,7 +811,8 @@ struct BulkActionsView: View {
             if let write = appleWrite(for: pending), let confirmation = appleDialog {
                 Button(confirmation.actionTitle, role: confirmation.isDestructive ? .destructive : nil) {
                     let approval = try? confirmation.approve()
-                    run(done: "\(confirmation.actionTitle): done for \(LookupModel.deviceCount(asked.count)).",
+                    // the devices it goes to, not the whole selection
+                    run(done: "\(confirmation.actionTitle): done for \(LookupModel.deviceCount(confirmation.deviceCount)).",
                         failure: "Couldn’t \(confirmation.actionTitle)") {
                         try await model.perform(write, reports: asked, approval: approval)
                     }
@@ -818,25 +820,29 @@ struct BulkActionsView: View {
             }
         case .applyComputerPrestage:
             Button("Change PreStage") {
-                run(done: "PreStage changed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Change PreStage") {
+                let moving = prestageMoveCount(.computer, in: asked)
+                run(done: "PreStage changed for \(LookupModel.deviceCount(moving)).", failure: "Couldn’t Change PreStage") {
                     try await model.setPrestage(reports: asked, to: computerPrestageSelection.appliedID, kind: .computer)
                 }
             }
         case .applyMobilePrestage:
             Button("Change PreStage") {
-                run(done: "PreStage changed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Change PreStage") {
+                let moving = prestageMoveCount(.mobileDevice, in: asked)
+                run(done: "PreStage changed for \(LookupModel.deviceCount(moving)).", failure: "Couldn’t Change PreStage") {
                     try await model.setPrestage(reports: asked, to: mobilePrestageSelection.appliedID, kind: .mobileDevice)
                 }
             }
         case .applySite:
             Button("Change Site") {
                 let siteID = siteSelection.appliedID ?? "-1"
-                run(done: "Site changed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Change Site") { try await model.setSite(reports: asked, to: siteID) }
+                let moving = siteMoveCount(in: asked)
+                run(done: "Site changed for \(LookupModel.deviceCount(moving)).", failure: "Couldn’t Change Site") { try await model.setSite(reports: asked, to: siteID) }
             }
         case .applyLocation:
             Button("Change Location") {
                 let locationID = locationSelection.appliedID
-                run(done: "Location changed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Change Location") {
+                let moving = locationMoveCount(in: asked)
+                run(done: "Location changed for \(LookupModel.deviceCount(moving)).", failure: "Couldn’t Change Location") {
                     guard let locationID else { return }
                     try await model.setLocation(reports: asked, to: locationID)
                 }
@@ -846,16 +852,18 @@ struct BulkActionsView: View {
                 actionProduct.removeRecordActionPlural,
                 role: .destructive
             ) {
-                let approval = try? model.deleteConfirmation(reports: asked)?.approve()
-                run(done: "\(actionProduct.removeRecordActionPlural): done for \(LookupModel.deviceCount(asked.count)).",
+                let confirmation = model.deleteConfirmation(reports: asked)
+                let approval = try? confirmation?.approve()
+                run(done: "\(actionProduct.removeRecordActionPlural): done for \(LookupModel.recordCount(confirmation?.deviceCount ?? 0)).",
                     failure: "Couldn’t \(actionProduct.removeRecordActionPlural)") {
                     try await model.deleteMDMRecord(reports: asked, approval: approval)
                 }
             }
         case .removeStaleRecords:
             Button("Remove Stale Records", role: .destructive) {
-                let approval = try? model.staleRemovalConfirmation(reports: asked).approve()
-                run(done: "Stale records removed for \(LookupModel.deviceCount(asked.count)).", failure: "Couldn’t Remove Stale Records") {
+                let confirmation = model.staleRemovalConfirmation(reports: asked)
+                let approval = try? confirmation.approve()
+                run(done: "Remove Stale Records: done for \(LookupModel.recordCount(confirmation.deviceCount)).", failure: "Couldn’t Remove Stale Records") {
                     try await model.removeStaleRecords(reports: asked, approval: approval)
                 }
             }
@@ -885,16 +893,16 @@ struct BulkActionsView: View {
         switch action {
         case .command(let command): execute(command, on: reports, approval: approval, notifyingUser: notifyingUser)
         case .deleteRecord:
-            run(done: "\(actionProduct.removeRecordActionPlural): done for \(LookupModel.deviceCount(reports.count)).",
+            run(done: "\(actionProduct.removeRecordActionPlural): done for \(LookupModel.recordCount(approval.deviceCount)).",
                 failure: "Couldn’t \(actionProduct.removeRecordActionPlural)") {
                 try await model.deleteMDMRecord(reports: reports, approval: approval)
             }
         case .removeStaleRecords:
-            run(done: "Stale records removed for \(LookupModel.deviceCount(reports.count)).", failure: "Couldn’t Remove Stale Records") {
+            run(done: "Remove Stale Records: done for \(LookupModel.recordCount(approval.deviceCount)).", failure: "Couldn’t Remove Stale Records") {
                 try await model.removeStaleRecords(reports: reports, approval: approval)
             }
         case .apple(let write):
-            run(done: "\(title): done for \(LookupModel.deviceCount(reports.count)).", failure: "Couldn’t \(title)") {
+            run(done: "\(title): done for \(LookupModel.deviceCount(approval.deviceCount)).", failure: "Couldn’t \(title)") {
                 try await model.perform(write, reports: reports, approval: approval)
             }
         }

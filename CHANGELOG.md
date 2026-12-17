@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.14.1 — Unreleased
+
+- After a Jamf Pro, Jamf School or Intune connection is edited to point at another server, the devices looked up before the edit take no command, record change, removal or secret read until they are looked up again. On another server the same record number can belong to another device.
+- Lock Computer through Apple Business:
+  - A lock that is still waiting now ends when the inspector reads the Mac’s details and they show it unlocked, with a check-in after the lock was sent.
+  - Check Again counts from when the lock was sent, so an unlock before Check Again still counts.
+  - When Apple Business didn’t confirm the send, Lock is dimmed with “A lock may already be waiting for this Mac”, and Check Again, which would have nothing to read, isn’t offered.
+  - Lock is dimmed while Apple Business can’t report the Mac’s state, which it does while a Mac is locked or being erased, also after Checkpoint is opened again.
+- The inspector no longer keeps “Couldn’t load” for a device’s Apple management state after a later read succeeds.
+- One action runs at a time in the window, whichever device’s inspector started it. Selecting another device while an action runs no longer hides its error message.
+- After a PreStage change, a PreStage that couldn’t be read again shows “Couldn’t load” instead of “None”, and an earlier read error goes once a read succeeds. For several devices, the PreStage picker isn’t offered while a selected device’s PreStage is unknown.
+- Success messages count the devices or records the action changed, not every selected device.
+- The confirmation texts fit what is confirmed: the PIN text for one Mac or several, and for a wipe; the number to type for records and for Apple Business changes.
+- Every Delete Record, Move to Trash and Apple Business or Apple School Manager change goes only to the connection or organization its confirmation named, and only once.
+
 ## 2.14.0 — 2026-12-17
 
 - Lock Computer for a Mac in Apple Business’s built-in device management, one supervised Mac at a time, with an optional message and phone number. Apple Business creates the six-digit unlock PIN and shows it only in Apple Business. The confirmation says where to find it, and that a locked Mac can’t be wiped until someone unlocks it with the PIN.

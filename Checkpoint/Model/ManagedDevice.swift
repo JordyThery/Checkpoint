@@ -31,9 +31,10 @@ struct ManagedDeviceInfo: Sendable {
     /// built-in device management this is the Apple organization's ID, and
     /// `managedByApple` says so.
     var connectionID: UUID?
-    /// True for a record from Apple's built-in device management, which is
-    /// read-only: no commands, no removal, and the Apple actions are the only
-    /// ones that apply to it.
+    /// True for a record from Apple's built-in device management. It takes
+    /// device commands through Apple Business (2.13.0: `AppleCommands`) and
+    /// the Apple actions, but no record changes and no removal: there is no
+    /// MDM record to change.
     var managedByApple: Bool = false
     var kind: DeviceKind
     var udid: String?
