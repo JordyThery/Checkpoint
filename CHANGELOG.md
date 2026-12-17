@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.13.1 — Unreleased
+## 2.13.1 — 2026-12-17
 
 - Macs in Apple Business’s built-in device management are shown as Macs again: they get Wipe Computer and the Mac’s FileVault and Firewall rows, and no longer a Lost Mode row.
 - The Wipe Computer confirmation for a Mac in Apple Business’s built-in device management says where the PIN that unlocks the Mac after the erase is: in Apple Business, Devices › Inventory › the Mac, Overview.
