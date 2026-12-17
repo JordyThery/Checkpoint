@@ -1237,7 +1237,18 @@ final class LookupModel {
                               ? Self.removedConnectionMessage
                               : "No MDM connection is selected or configured.")
         }
+        // the record ID may be another device's on the server saved now
+        if editedConnections.contains(connection.id) {
+            throw ActionError(message: Self.editedConnectionMessage(connection.displayName))
+        }
         return connection
+    }
+
+    /// A connection edited in place since the lookup (another server, other
+    /// credentials): its rows' record IDs belong to the server they were
+    /// read from, and on another one the same ID is another device.
+    nonisolated static func editedConnectionMessage(_ name: String) -> String {
+        "“\(name)” was changed after these devices were looked up. Look them up again before acting on their records."
     }
 
     /// What to call the place a record lives, for sentences and cells:
@@ -1284,7 +1295,13 @@ final class LookupModel {
 
     /// Why the MDM actions are unavailable for this selection, or nil.
     func mdmActionUnavailableReason(for reports: [DeviceReport]) -> String? {
-        guard mdmActionConnection(for: reports) == nil else { return nil }
+        if let connection = mdmActionConnection(for: reports) {
+            // rows read before the connection was edited in place: their
+            // record IDs may be other devices on the server saved now
+            let readThere = reports.contains { $0.mdm.value?.connectionID == connection.id }
+            return readThere && editedConnections.contains(connection.id)
+                ? Self.editedConnectionMessage(connection.displayName) : nil
+        }
         if reports.contains(where: { isFromRemovedConnection($0.mdm.value) }) {
             return Self.removedConnectionMessage
         }
@@ -2424,6 +2441,10 @@ final class LookupModel {
             }
             guard let connection = id.flatMap({ id in mdmConnections.first { $0.id == id } }) else {
                 run.failures += group.map { "\($0.serial): \(Self.removedConnectionMessage)" }
+                continue
+            }
+            if editedConnections.contains(connection.id) {
+                run.failures += group.map { "\($0.serial): \(Self.editedConnectionMessage(connection.displayName))" }
                 continue
             }
             // the one confirmation named every connection; each connection's
