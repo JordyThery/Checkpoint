@@ -258,7 +258,6 @@ struct DemoModeTests {
     func builtInDevices() async throws {
         let harness = DemoHarness()
         let model = harness.model
-        model.offersAppleLock = true // the Lock flow, whatever the app's switch says
         #expect(DemoWorld.builtInDevices.map(\.family) == [.mac, .iPad, .iPhone])
         await model.lookUp(serialsText: DemoWorld.builtInDevices.map(\.serial).joined(separator: "\n"))
         let mac = try harness.report(DemoWorld.builtInDevices[0])
@@ -284,12 +283,12 @@ struct DemoModeTests {
     func appleCommands() async throws {
         let harness = DemoHarness()
         let model = harness.model
-        model.offersAppleLock = true // the Lock flow, whatever the app's switch says
         let devices = DemoWorld.builtInDevices
         await model.lookUp(serialsText: devices.map(\.serial).joined(separator: "\n"))
         let mac = try harness.report(devices[0])
         let lock = await send(model, .lockComputer, [mac], parameters: .init(message: "Return to IT"))
-        #expect(lock == "Lock Computer: 1 acknowledged.")
+        #expect(lock == "Lock Computer: 1 acknowledged.\n\(MDMCommand.appleLockPINNote)")
+        #expect(model.commandInapplicability(.lockComputer, for: mac) == "The Mac is already locked.")
         #expect(model.settings.demo.appleBusinessServer.isLocked(serial: mac.serial) == true)
         #expect(model.lastAppleCommand(for: mac)?.line(for: mac.serial) == "acknowledged.")
         let entry = try #require(model.log.entries.last { $0.category == "Action" })

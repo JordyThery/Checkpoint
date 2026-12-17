@@ -544,6 +544,11 @@ final class LookupModel {
     /// The last command through Apple Business per device, for Check Again
     /// (`appleCommandKey`). Memory only.
     var appleCommandRecords: [String: AppleCommandRecord] = [:]
+    /// The Lock Computer sent through Apple Business per Mac in this session
+    /// (2.14.0, `appleCommandKey`), apart from the last command so a later
+    /// command doesn't lose it: Apple can't report a locked Mac's state.
+    /// Memory only.
+    var appleLockRecords: [String: AppleLockRecord] = [:]
     /// Raised after a command through Apple Business, so the inspector reads
     /// the device's detail again.
     var appleDetailRevision = 0
@@ -641,6 +646,8 @@ final class LookupModel {
     let session: URLSession
     /// The Apple client's time and waits; a virtual clock in tests.
     private let abmClock: ABMClock
+    /// Now, on the Apple client's clock.
+    var appleNow: Date { abmClock.now() }
     /// LAPS rotation time per server, cached because it is server-wide.
     private var rotationTimes: [UUID: TimeInterval] = [:]
     /// Blueprint names per server, cached for the same reason.
@@ -755,6 +762,7 @@ final class LookupModel {
         let prefix = "\(id.uuidString)|"
         activationLockReads = activationLockReads.filter { !$0.key.hasPrefix(prefix) }
         appleCommandRecords = appleCommandRecords.filter { !$0.key.hasPrefix(prefix) }
+        appleLockRecords = appleLockRecords.filter { !$0.key.hasPrefix(prefix) }
         appleManagedStates = appleManagedStates.filter { $0.key.connectionID != id }
         appleDetailsMissing = appleDetailsMissing.filter { $0.connectionID != id }
         editedConnections.insert(id)
@@ -2151,6 +2159,7 @@ final class LookupModel {
         }
         if appleDetailReads[key] == read { appleDetailReads[key] = nil }
         appleManagedStates[key] = detail
+        if let detail, let orgID = info.connectionID { settleAppleLock(detail, orgID: orgID, serial: report.serial) }
         if detail == nil { appleDetailsMissing.insert(key) } else { appleDetailsMissing.remove(key) }
         return detail
     }

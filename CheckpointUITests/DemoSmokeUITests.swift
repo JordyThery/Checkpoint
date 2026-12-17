@@ -337,13 +337,14 @@ final class DemoSmokeUITests: JTKitUITestCase {
         app.sheets.firstMatch.buttons.matching(NSPredicate(format: "title == %@ OR label == %@", title, title)).firstMatch
     }
 
-    /// Mirrors the app's `AppleBusinessCommands.offersLock` (off for the
-    /// 2.13.0 pre-release); switch both together.
-    private let appleBusinessOffersLock = false
+    /// Mirrors the app's `AppleBusinessCommands.offersLock` (on from
+    /// 2.14.0); switch both together.
+    private let appleBusinessOffersLock = true
 
     /// Lock Computer on the demo Mac through the sheet: Apple Business's
-    /// status (acknowledged) in the status bar and the inspector. While
-    /// Lock's switch is off: the Mac is offered Wipe Computer and no Lock.
+    /// status (acknowledged) and where the unlock PIN is in the status bar,
+    /// the inspector's last command, and Lock dimmed once the Mac is locked.
+    /// While Lock's switch is off: the Mac is offered Wipe Computer and no Lock.
     func test19AppleLockComputer() {
         lookUp([builtInMac])
         select(builtInMac)
@@ -364,7 +365,12 @@ final class DemoSmokeUITests: JTKitUITestCase {
         tap(sheetButton("Lock Computer"))
         XCTAssertTrue(anyContaining("Lock Computer: 1 acknowledged").waitForExistence(timeout: 60),
                       "The status bar doesn't show Apple's status")
+        XCTAssertTrue(anyContaining("The unlock PIN is in Apple Business").waitForExistence(timeout: 20),
+                      "The status bar doesn't say where the unlock PIN is")
         XCTAssertTrue(any("Check Lock Computer Again").waitForExistence(timeout: 20), "The inspector doesn’t keep the last command")
+        let lock = app.buttons["Lock Computer…"].firstMatch
+        let dimmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: lock)
+        XCTAssertEqual(XCTWaiter.wait(for: [dimmed], timeout: 30), .completed, "Lock Computer isn't dimmed on a locked Mac")
     }
 
     /// Disable Lost Mode on the demo iPhone (in Lost Mode), then Enable it

@@ -120,13 +120,14 @@ struct AppleCommandOfferTests {
 
     @Test("Lock's switch: off, Lock Computer is left out and nothing else changes")
     func lockSwitch() throws {
-        #expect(!AppleBusinessCommands.offersLock, "off for the 2.13.0 pre-release, until the hand check shows the unlock PIN")
+        #expect(AppleBusinessCommands.offersLock, "on from 2.14.0")
         #expect(MDMCommand.appleBusinessCommands(for: .computer, family: "Mac", offersLock: false) == [.wipeComputer])
         #expect(MDMCommand.appleBusinessCommands(for: .mobileDevice, family: "iPhone", offersLock: false)
                 == MDMCommand.appleBusinessCommands(for: .mobileDevice, family: "iPhone", offersLock: true))
-        let rig = AppleCommandRig(appleCommandServer(), offersLock: nil)
-        #expect(!rig.model.offersAppleLock, "the app's model starts from the switch")
+        let rig = AppleCommandRig(appleCommandServer(), offersLock: false)
         #expect(rig.model.commands(for: try AppleCommandRig.managed("TESTMAC0001")) == [.wipeComputer])
+        #expect(AppleCommandRig(appleCommandServer(), offersLock: nil).model.offersAppleLock,
+                "the app's model starts from the switch")
     }
 
     @Test("Through Apple Business: one organization, from the record; Apple School Manager has none")
@@ -151,12 +152,15 @@ struct AppleCommandOfferTests {
         #expect(model.commandRouteUnavailableReason(for: [mac, Devices.mac()]) != nil)
     }
 
-    @Test("Confirmations: names the organization; Lock and Wipe ask the number from two; Enable Lost Mode doesn't")
+    @Test("Confirmations: names the organization; Wipe asks the number from two; Enable Lost Mode doesn't")
     func confirmations() throws {
         let rig = AppleCommandRig(appleCommandServer())
         let macs = try ["TESTMAC0001", "TESTMAC0002"].map { try AppleCommandRig.managed($0) }
-        let lock = try #require(rig.model.commandConfirmation(.lockComputer, reports: macs))
-        #expect(lock.connectionLine != nil && lock.typedCount == 2 && lock.isDestructive && lock.opensSheet)
+        let wipeTwo = try #require(rig.model.commandConfirmation(.wipeComputer, reports: macs))
+        #expect(wipeTwo.connectionLine != nil && wipeTwo.typedCount == 2 && wipeTwo.isDestructive && wipeTwo.opensSheet)
+        // Lock goes to one Mac at a time (2.14.0)
+        let lock = try #require(rig.model.commandConfirmation(.lockComputer, reports: [macs[0]]))
+        #expect(lock.connectionLine != nil && lock.typedCount == nil && lock.isDestructive && lock.opensSheet)
         let one = try #require(rig.model.commandConfirmation(.wipeComputer, reports: [macs[0]]))
         #expect(one.connectionLine != nil && one.typedCount == nil && one.title == "Wipe Computer — TESTMAC0001")
         let phones = try ["TESTPHONE01", "TESTPHONE02"].map { try AppleCommandRig.managed($0, family: "iPhone") }
@@ -186,7 +190,7 @@ struct AppleCommandSendTests {
         let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", "Acknowledged", nil)]) }))
         let mac = try AppleCommandRig.managed("TESTMAC0001")
         let message = await rig.send(.lockComputer, [mac], parameters: .init(message: "Return to IT", phoneNumber: "+1 555 0100"))
-        #expect(message == "Lock Computer: 1 acknowledged.")
+        #expect(message == "Lock Computer: 1 acknowledged.\nThe unlock PIN is in Apple Business, on this Mac’s page.")
         let send = try #require(rig.sends.first)
         let attributes = try #require((body(send)?["data"] as? NSDictionary)?["attributes"] as? NSDictionary)
         #expect(attributes["commandType"] as? String == "DEVICE_LOCK")
@@ -554,7 +558,7 @@ struct AppleCommandReviewTests {
         let id = SavedData.businessID
         rig.model.activationLockReads[LookupModel.activationLockKey(report)] = (nil, Date())
         rig.model.appleCommandRecords[LookupModel.appleCommandKey(orgID: id, serial: "TESTMAC0001")] =
-            AppleCommandRecord(title: "Lock Computer", orgID: id, result: MDMCommand.Result(command: "Lock Computer", outcomes: []))
+            AppleCommandRecord(command: .lockComputer, title: "Lock Computer", orgID: id, result: MDMCommand.Result(command: "Lock Computer", outcomes: []))
         rig.model.appleManagedStates[try #require(report.mdm.value?.key)] = ABMManagedDeviceDetail()
         rig.model.forgetClients(for: id)
         #expect(rig.model.activationLockReads.isEmpty)
@@ -773,5 +777,148 @@ struct Release2131AppleTests {
         // a later read is a new request
         _ = try await rig.model.appleManagementDetail(for: mac)
         #expect(rig.server.requests.filter { $0.path.hasSuffix("/details") }.count == 2)
+    }
+}
+
+// MARK: - 2.14.0
+
+/// Apple's details for a Mac: unlocked, supervised, checked in at `checkIn`.
+private func macDetails(_ serial: String, checkIn: Date, supervised: Bool = true) -> MockResponse {
+    let time = ISO8601DateFormatter().string(from: checkIn)
+    return .json(200, #"{"data":{"type":"mdmDeviceDetails","id":"\#(serial)","attributes":{"deviceLockStatus":"UNLOCKED","isSupervised":\#(supervised),"lastCheckInDateTime":"\#(time)"}}}"#)
+}
+
+@Suite("2.14.0: Lock Computer through Apple Business")
+@MainActor
+struct Release2140LockTests {
+    @Test("Offered for a Mac, before the erase; not for an iPhone or iPad")
+    func offered() throws {
+        #expect(AppleBusinessCommands.offersLock)
+        let rig = AppleCommandRig(appleCommandServer(), offersLock: nil)
+        #expect(rig.model.commands(for: try AppleCommandRig.managed("TESTMAC0001")) == [.lockComputer, .wipeComputer])
+        #expect(!rig.model.commands(for: try AppleCommandRig.managed("TESTPHONE01", family: "iPhone")).contains(.lockComputer))
+    }
+
+    @Test("One Mac at a time: dimmed for two, with the reason, and never sent")
+    func oneMac() async throws {
+        let rig = AppleCommandRig(appleCommandServer())
+        let macs = try ["TESTMAC0001", "TESTMAC0002"].map { try AppleCommandRig.managed($0) }
+        #expect(rig.model.commandUnavailableReason(.lockComputer, reports: macs) == LookupModel.appleLockOneMacMessage)
+        #expect(LookupModel.appleLockOneMacMessage
+                == "Lock Computer through Apple Business goes to one Mac at a time: each Mac gets its own unlock PIN in Apple Business.")
+        #expect(rig.model.commandUnavailableReason(.wipeComputer, reports: macs) == nil, "the Wipe goes to several")
+        // one Mac and an iPhone: the Mac alone gets it
+        let phone = try AppleCommandRig.managed("TESTPHONE01", family: "iPhone")
+        #expect(rig.model.commandUnavailableReason(.lockComputer, reports: [macs[0], phone]) == nil)
+        let approval = try rig.approve(.lockComputer, macs)
+        #expect(await rig.send(.lockComputer, macs, approval: approval) == LookupModel.appleLockOneMacMessage)
+        #expect(rig.sends.isEmpty)
+    }
+
+    @Test("Supervised Macs only; dimmed while Apple has no details yet")
+    func supervisedAndDetails() async throws {
+        let answer = Locked<MockResponse?>(nil)
+        let rig = AppleCommandRig(appleServer { request in
+            request.method == "GET" && request.path == "/v1/mdmDevices/R-TESTMAC0001/details" ? answer.value : nil
+        })
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil, "offered before the details are read")
+        answer.withLock { $0 = macDetails("TESTMAC0001", checkIn: rig.time.now, supervised: false) }
+        _ = try await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac)
+                == "Lock Computer through Apple Business needs a supervised Mac.")
+        #expect(rig.model.commandInapplicability(.wipeComputer, for: mac) == nil)
+        answer.withLock { $0 = .json(404, #"{"errors":[{"status":"404","code":"NOT_FOUND","title":"Not found"}]}"#) }
+        #expect(try await rig.model.appleManagementDetail(for: mac) == nil)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == LookupModel.appleDetailMissingReason)
+        answer.withLock { $0 = macDetails("TESTMAC0001", checkIn: rig.time.now) }
+        _ = try await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil)
+    }
+
+    @Test("Acknowledged: the PIN note, Lock dimmed, the Wipe still offered; unlocked after a later check-in")
+    func locked() async throws {
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", "Acknowledged", nil)]) }))
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let message = await rig.send(.lockComputer, [mac])
+        #expect(message == "Lock Computer: 1 acknowledged.\nThe unlock PIN is in Apple Business, on this Mac’s page.")
+        #expect(rig.model.appleLockRecord(for: mac)?.state == .locked)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is already locked.")
+        #expect(rig.model.commandInapplicability(.wipeComputer, for: mac) == nil)
+        // a later command doesn't lose the lock
+        _ = await rig.send(.wipeComputer, [mac])
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is already locked.")
+        // Apple's details: unlocked, but checked in before the lock: still locked
+        let detail = ABMManagedDeviceDetail(lastCheckInDateTime: ISO8601DateFormatter().string(from: rig.time.now - 60),
+                                            deviceLockStatus: "UNLOCKED", isSupervised: true)
+        let orgID = SavedData.businessID
+        rig.model.settleAppleLock(detail, orgID: orgID, serial: "TESTMAC0001")
+        #expect(rig.model.appleLockRecord(for: mac)?.state == .locked)
+        // checked in unlocked after the lock: someone entered the PIN
+        rig.time.advance(120)
+        let later = ABMManagedDeviceDetail(lastCheckInDateTime: ISO8601DateFormatter().string(from: rig.time.now),
+                                           deviceLockStatus: "UNLOCKED", isSupervised: true)
+        rig.model.settleAppleLock(later, orgID: orgID, serial: "TESTMAC0001")
+        #expect(rig.model.appleLockRecord(for: mac) == nil)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil)
+    }
+
+    @Test("Unlocked through a details read after the lock")
+    func unlockedByRead() async throws {
+        let answer = Locked<MockResponse?>(nil)
+        let rig = AppleCommandRig(appleServer { request in
+            if isSend(request) { return created() }
+            if request.method == "GET", request.path.hasPrefix("/v1/mdmCommandExecutions/") {
+                return status([("TESTMAC0001", "Acknowledged", nil)])
+            }
+            return request.path == "/v1/mdmDevices/R-TESTMAC0001/details" ? answer.value : nil
+        })
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        _ = await rig.send(.lockComputer, [mac])
+        #expect(rig.model.appleLockRecord(for: mac)?.state == .locked)
+        rig.time.advance(300)
+        answer.withLock { $0 = macDetails("TESTMAC0001", checkIn: rig.time.now) }
+        _ = try await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.model.appleLockRecord(for: mac) == nil)
+    }
+
+    @Test("Waiting: dimmed as waiting; Check Again turns it locked, or ends it when the Mac refused")
+    func waiting() async throws {
+        let word = Locked("Pending")
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in
+            let current = word.value
+            return status([("TESTMAC0001", current, current == "Error" ? 12021 : nil)])
+        }))
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let message = await rig.send(.lockComputer, [mac])
+        #expect(!message.contains("unlock PIN"), "the note follows the Mac's acknowledgment")
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "A lock is already waiting for this Mac.")
+        word.withLock { $0 = "Acknowledged" }
+        let again = try await rig.model.checkAppleCommandAgain(for: mac)
+        #expect(again.hasSuffix("\nThe unlock PIN is in Apple Business, on this Mac’s page."))
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is already locked.")
+
+        let refused = AppleCommandRig(appleCommandServer(read: { _ in
+            let current = word.value
+            return status([("TESTMAC0002", current, current == "Error" ? 12021 : nil)])
+        }))
+        let other = try AppleCommandRig.managed("TESTMAC0002")
+        word.withLock { $0 = "Pending" }
+        _ = await refused.send(.lockComputer, [other])
+        #expect(refused.model.appleLockRecord(for: other)?.state == .waiting)
+        word.withLock { $0 = "Error" }
+        _ = try? await refused.model.checkAppleCommandAgain(for: other)
+        #expect(refused.model.appleLockRecord(for: other) == nil)
+        #expect(refused.model.commandInapplicability(.lockComputer, for: other) == nil)
+    }
+
+    @Test("Refused by Apple at the send: no lock is kept")
+    func rejected() async throws {
+        let rig = AppleCommandRig(appleCommandServer(send: { _ in created(accepted: 0, rejected: 1) }))
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let message = await rig.send(.lockComputer, [mac])
+        #expect(message.contains(ABM.unexplainedRejection))
+        #expect(rig.model.appleLockRecord(for: mac) == nil)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil)
     }
 }

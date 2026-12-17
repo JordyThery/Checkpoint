@@ -168,6 +168,7 @@ struct DeviceDetailView: View {
             }
             if detail.deviceLockStatus?.uppercased() == "LOCKED" {
                 LabeledContent("Locked") { StatusBadge("Yes", style: .attention) }
+                    .help(report.mdm.value?.kind == .computer ? MDMCommand.appleLockPINNote : "")
             }
             // iPhone and iPad; nothing when Apple doesn't say
             if report.mdm.value?.kind == .mobileDevice, let lostMode = detail.isInLostMode {

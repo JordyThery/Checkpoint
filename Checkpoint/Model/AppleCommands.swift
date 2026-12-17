@@ -9,11 +9,11 @@ import JTKit
 
 /// The switches for Apple Business's commands.
 enum AppleBusinessCommands {
-    /// Lock Computer ships only if Jordy's hand check shows where Apple
-    /// Business keeps the unlock PIN (Apple's request has no PIN field).
-    /// False removes it from the inspector, the Device menu and the bulk
-    /// actions; nothing else changes.
-    @MainActor static var offersLock = false
+    /// Lock Computer (2.14.0): one supervised Mac at a time; the unlock PIN
+    /// is only in Apple Business's own site (Apple's request and answers have
+    /// no PIN field). False removes it from the inspector, the Device menu
+    /// and the bulk actions; nothing else changes.
+    @MainActor static var offersLock = true
 }
 
 extension MDMCommand {
@@ -63,6 +63,7 @@ extension MDMProduct {
 /// this session, for the inspector's Check Again. Memory only: Apple has no
 /// list of executions, so after quitting the device's own state tells.
 struct AppleCommandRecord {
+    let command: MDMCommand
     let title: String
     let orgID: UUID
     var result: MDMCommand.Result
@@ -80,6 +81,23 @@ struct AppleCommandRecord {
         default: "not sent."
         }
     }
+}
+
+/// A Lock Computer sent to a Mac through Apple Business in this session
+/// (2.14.0). Apple answers no details while a Mac is locked, so this is how
+/// Checkpoint knows not to offer Lock again. Memory only.
+struct AppleLockRecord: Equatable {
+    enum State: Equatable {
+        /// Sent, not yet acknowledged (or Apple didn't confirm the send).
+        case waiting
+        /// The Mac acknowledged it.
+        case locked
+    }
+
+    var state: State
+    /// When Checkpoint learned of this state: a details read showing the Mac
+    /// unlocked with a check-in after it ends the record.
+    var since: Date
 }
 
 /// Apple Business didn't confirm the send (a server error or no answer
@@ -193,7 +211,13 @@ extension LookupModel {
     /// the connection, a product without Lost Mode.
     func commandUnavailableReason(_ command: MDMCommand, reports: [DeviceReport]) -> String? {
         if let reason = commandRouteUnavailableReason(for: reports) { return reason }
-        if isAppleManagedSelection(reports) { return nil }
+        if isAppleManagedSelection(reports) {
+            // each Mac gets its own unlock PIN, shown only in Apple Business
+            if command == .lockComputer, reports.filter({ offers(command, for: $0) }).count > 1 {
+                return Self.appleLockOneMacMessage
+            }
+            return nil
+        }
         if command.isLostMode, let reason = (mdmActionConnection(for: reports)?.product ?? mdmProduct).lostModeUnavailableReason {
             return reason
         }
@@ -214,13 +238,22 @@ extension LookupModel {
                 return "Lost Mode is for iPhone and iPad."
             }
             if isSupervised(report) == false {
-                return command.isLostMode ? "Lost Mode needs a supervised device."
-                    : "\(command.title(on: product)) through Apple Business needs a supervised device."
+                if command.isLostMode { return "Lost Mode needs a supervised device." }
+                let kind = command == .lockComputer ? "Mac" : "device"
+                return "\(command.title(on: product)) through Apple Business needs a supervised \(kind)."
+            }
+        }
+        if command == .lockComputer, product == .appleBusiness {
+            if appleManagedState(for: report)?.isLocked == true { return "The Mac is already locked." }
+            switch appleLockRecord(for: report)?.state {
+            case .locked?: return "The Mac is already locked."
+            case .waiting?: return "A lock is already waiting for this Mac."
+            case nil: break
             }
         }
         // Apple has no detail for the device yet (just enrolled): it can't be
         // in Lost Mode, and Apple refuses commands to it without a reason
-        if product == .appleBusiness, command == .disableLostMode || command == .playLostModeSound,
+        if product == .appleBusiness, command == .disableLostMode || command == .playLostModeSound || command == .lockComputer,
            appleDetailsMissing.contains(info.key) {
             return Self.appleDetailMissingReason
         }
@@ -231,16 +264,64 @@ extension LookupModel {
         case (.clearPasscode, true?) where product == .appleBusiness: return MDMCommand.inLostModeMessage
         default: break
         }
-        if command == .lockComputer, product == .appleBusiness, appleManagedState(for: report)?.isLocked == true {
-            return "The Mac is already locked."
-        }
         return nil
     }
 
-    /// Why Play Lost Mode Sound and Disable Lost Mode are dimmed for a
-    /// device Apple has no detail for yet.
+    /// Why Play Lost Mode Sound, Disable Lost Mode and Lock Computer are
+    /// dimmed for a device Apple has no detail for yet.
     nonisolated static let appleDetailMissingReason =
         "Apple Business doesn’t have this device’s details yet. This can take a few minutes after enrollment."
+
+    /// Why Lock Computer through Apple Business is dimmed for several Macs.
+    nonisolated static let appleLockOneMacMessage =
+        "Lock Computer through Apple Business goes to one Mac at a time: each Mac gets its own unlock PIN in Apple Business."
+
+    // MARK: Lock Computer through Apple Business
+
+    /// The Lock Computer sent to this Mac through Apple Business in this
+    /// session, until a details read shows it unlocked again.
+    func appleLockRecord(for report: DeviceReport) -> AppleLockRecord? {
+        guard let info = report.mdm.value, info.managedByApple, let orgID = info.connectionID else { return nil }
+        return appleLockRecords[Self.appleCommandKey(orgID: orgID, serial: report.serial)]
+    }
+
+    /// Keeps what a Lock Computer's outcomes say of each Mac's lock.
+    ///
+    /// - Parameter checkedAgain: from Check Again, where a refusal or failure
+    ///   ends a waiting lock; at a send it leaves an earlier one in place.
+    func noteAppleLock(_ result: MDMCommand.Result, orgID: UUID, checkedAgain: Bool) {
+        let now = appleNow
+        for item in result.outcomes {
+            let key = Self.appleCommandKey(orgID: orgID, serial: item.target.serial)
+            switch item.outcome {
+            case .acknowledged:
+                if appleLockRecords[key]?.state != .locked { appleLockRecords[key] = AppleLockRecord(state: .locked, since: now) }
+            case .sent, .waitingForDevice, .unconfirmed, .reported:
+                if appleLockRecords[key] == nil { appleLockRecords[key] = AppleLockRecord(state: .waiting, since: now) }
+            case .failed, .rejected, .notProcessed:
+                if checkedAgain, appleLockRecords[key]?.state == .waiting { appleLockRecords[key] = nil }
+            case .skipped:
+                break
+            }
+        }
+    }
+
+    /// A details read that shows the Mac unlocked, with a check-in after the
+    /// lock was acknowledged, ends the lock record: someone entered the PIN.
+    /// A Mac reported locked is locked, whoever locked it.
+    func settleAppleLock(_ detail: ABMManagedDeviceDetail, orgID: UUID, serial: String) {
+        let key = Self.appleCommandKey(orgID: orgID, serial: serial)
+        guard let record = appleLockRecords[key], record.state == .locked, detail.isLocked == false,
+              let checkIn = detail.lastCheckInDateTime.flatMap(DateFormatting.parseISO), checkIn > record.since else { return }
+        appleLockRecords[key] = nil
+    }
+
+    /// The status line after Lock Computer reached a Mac: where its PIN is.
+    nonisolated static func withAppleLockPINNote(_ message: String?, _ command: MDMCommand,
+                                                 _ result: MDMCommand.Result) -> String? {
+        guard command == .lockComputer, result.outcomes.contains(where: { $0.outcome == .acknowledged }) else { return message }
+        return [message, MDMCommand.appleLockPINNote].compactMap { $0 }.joined(separator: "\n")
+    }
 
     // MARK: What Checkpoint knows of the device
 
@@ -310,6 +391,8 @@ extension LookupModel {
         guard targets.contains(where: { command.applies(to: $0.kind, on: .appleBusiness) }) else {
             throw ActionError(message: "\(title) doesn’t apply to any of the selected devices.")
         }
+        // one Mac at a time, also when the dimmed button is bypassed
+        if command == .lockComputer, targets.count > 1 { throw ActionError(message: Self.appleLockOneMacMessage) }
         let service = org.kind.activityService.label
         let result: MDMCommand.Result
         do {
@@ -327,8 +410,11 @@ extension LookupModel {
         }
         log.recordCommand(title, outcomes: result.outcomes, warning: result.warning,
                           service: service, connection: org.displayName)
-        keep(AppleCommandRecord(title: title, orgID: org.id, result: result), for: reports)
-        return try Self.appleCommandReport(title, result)
+        keep(AppleCommandRecord(command: command, title: title, orgID: org.id, result: result), for: reports)
+        if command == .lockComputer { noteAppleLock(result, orgID: org.id, checkedAgain: false) }
+        let report = try Self.appleCommandReport(title, result)
+        return CommandReport(sent: report.sent, message: Self.withAppleLockPINNote(report.message, command, result),
+                             incomplete: report.incomplete)
     }
 
     /// Runs the send (and its status watch) so the status bar can say what
@@ -419,13 +505,15 @@ extension LookupModel {
             let key = Self.appleCommandKey(orgID: org.id, serial: serial)
             if appleCommandRecords[key]?.result.executions.map(\.id) == executions { appleCommandRecords[key] = record }
         }
+        if record.command == .lockComputer { noteAppleLock(record.result, orgID: org.id, checkedAgain: true) }
         // this device's detail is read again
         if let key = report.mdm.value?.key { appleManagedStates[key] = nil }
         appleDetailRevision += 1
         let summary = record.result.statusSummary ?? ""
         log.append(.action("Checked \(record.title) again: \(summary)", service: org.kind.activityService.label,
                            connection: org.displayName, devices: serials))
-        return "\(record.title): \(record.line(for: report.serial).map { "\(report.serial): \($0)" } ?? summary)"
+        let line = "\(record.title): \(record.line(for: report.serial).map { "\(report.serial): \($0)" } ?? summary)"
+        return Self.withAppleLockPINNote(line, record.command, record.result) ?? line
     }
 
     /// This device's last command through Apple Business in this session.

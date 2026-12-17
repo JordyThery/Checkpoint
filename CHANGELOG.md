@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Lock Computer for Macs in Apple Business’s built-in device management, one supervised Mac at a time, with an optional message and phone number. Apple Business creates the six-digit unlock PIN and shows it only on its own site; the confirmation says where (Devices › Inventory › the Mac, Overview, “Device is locked”) and that a locked Mac can’t be wiped until someone unlocks it with the PIN. Once the Mac acknowledges the lock, the status bar says where the PIN is.
+- Lock Computer is dimmed, with the reason, for a Mac Checkpoint locked or sent a lock to during the session, until the Mac checks in unlocked; for several Macs; for a Mac that isn’t supervised; and while Apple Business has no details for the Mac yet.
+- In Demo Mode, the Mac in Apple Business’s built-in device management can be locked.
+
 ## 2.13.1 — 2026-12-17
 
 - Macs in Apple Business’s built-in device management are shown as Macs again: they get Wipe Computer and the Mac’s FileVault and Firewall rows, and no longer a Lost Mode row.
