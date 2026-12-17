@@ -244,9 +244,9 @@ extension LookupModel {
             }
         }
         if command == .lockComputer, product == .appleBusiness {
-            if appleManagedState(for: report)?.isLocked == true { return "The Mac is already locked." }
+            if appleManagedState(for: report)?.isLocked == true { return "The Mac is locked. After it’s unlocked with the PIN, Apple Business notices at the Mac’s next check-in." }
             switch appleLockRecord(for: report)?.state {
-            case .locked?: return "The Mac is already locked."
+            case .locked?: return "The Mac is locked. After it’s unlocked with the PIN, Apple Business notices at the Mac’s next check-in."
             case .waiting?: return "A lock is already waiting for this Mac."
             case nil: break
             }

@@ -288,7 +288,7 @@ struct DemoModeTests {
         let mac = try harness.report(devices[0])
         let lock = await send(model, .lockComputer, [mac], parameters: .init(message: "Return to IT"))
         #expect(lock == "Lock Computer: 1 acknowledged.\n\(MDMCommand.appleLockPINNote)")
-        #expect(model.commandInapplicability(.lockComputer, for: mac) == "The Mac is already locked.")
+        #expect(model.commandInapplicability(.lockComputer, for: mac) == "The Mac is locked. After it’s unlocked with the PIN, Apple Business notices at the Mac’s next check-in.")
         #expect(model.settings.demo.appleBusinessServer.isLocked(serial: mac.serial) == true)
         #expect(model.lastAppleCommand(for: mac)?.line(for: mac.serial) == "acknowledged.")
         let entry = try #require(model.log.entries.last { $0.category == "Action" })

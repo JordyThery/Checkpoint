@@ -751,7 +751,7 @@ struct Release2131AppleTests {
             Issue.record("Expected Apple's details to be unavailable")
         } catch {
             #expect(describe(error)
-                    == "Apple Business can’t report this Mac’s state right now. It does this while a Mac is locked or being erased.")
+                    == "Apple Business can’t report this Mac’s state right now. It does this while a Mac is locked or being erased, and until its next check-in after an unlock.")
         }
         #expect(rig.server.requests.filter { $0.path.hasSuffix("/details") }.count == 1)
         #expect(rig.model.appleManagedState(for: mac) == nil, "unknown, not the last state read")
@@ -843,11 +843,11 @@ struct Release2140LockTests {
         let message = await rig.send(.lockComputer, [mac])
         #expect(message == "Lock Computer: 1 acknowledged.\nThe unlock PIN is in Apple Business, on this Mac’s page.")
         #expect(rig.model.appleLockRecord(for: mac)?.state == .locked)
-        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is already locked.")
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is locked. After it’s unlocked with the PIN, Apple Business notices at the Mac’s next check-in.")
         #expect(rig.model.commandInapplicability(.wipeComputer, for: mac) == nil)
         // a later command doesn't lose the lock
         _ = await rig.send(.wipeComputer, [mac])
-        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is already locked.")
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is locked. After it’s unlocked with the PIN, Apple Business notices at the Mac’s next check-in.")
         // Apple's details: unlocked, but checked in before the lock: still locked
         let detail = ABMManagedDeviceDetail(lastCheckInDateTime: ISO8601DateFormatter().string(from: rig.time.now - 60),
                                             deviceLockStatus: "UNLOCKED", isSupervised: true)
@@ -896,7 +896,7 @@ struct Release2140LockTests {
         word.withLock { $0 = "Acknowledged" }
         let again = try await rig.model.checkAppleCommandAgain(for: mac)
         #expect(again.hasSuffix("\nThe unlock PIN is in Apple Business, on this Mac’s page."))
-        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is already locked.")
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == "The Mac is locked. After it’s unlocked with the PIN, Apple Business notices at the Mac’s next check-in.")
 
         let refused = AppleCommandRig(appleCommandServer(read: { _ in
             let current = word.value

@@ -2169,7 +2169,7 @@ final class LookupModel {
     nonisolated static func appleDetailUnavailableMessage(for kind: DeviceKind) -> String {
         switch kind {
         case .computer:
-            "Apple Business can’t report this Mac’s state right now. It does this while a Mac is locked or being erased."
+            "Apple Business can’t report this Mac’s state right now. It does this while a Mac is locked or being erased, and until its next check-in after an unlock."
         case .mobileDevice:
             "Apple Business can’t report this device’s state right now."
         }
