@@ -711,3 +711,67 @@ private final class Flag: @unchecked Sendable {
         set { lock.withLock { value = newValue } }
     }
 }
+
+// MARK: - 2.13.1
+
+/// A Mac in Apple's built-in device management, Apple's details for it, and
+/// what the inspector says while Apple can't report them.
+@MainActor
+@Suite("2.13.1: Apple's built-in device management")
+struct Release2131AppleTests {
+    @Test("A Mac in Apple's list is a Mac: Wipe Computer, never Wipe Device", arguments: [
+        ("PRODUCT_FAMILY_MAC", DeviceKind.computer), ("PRODUCT_FAMILY_IPHONE", .mobileDevice),
+        ("PRODUCT_FAMILY_IPAD", .mobileDevice),
+    ])
+    func family(name: String, kind: DeviceKind) {
+        let device = ABMManagedDevice(id: "R1", serialNumber: "TESTMAC0001", productFamily: name)
+        #expect(device.kind == kind)
+        if kind == .computer {
+            #expect(MDMCommand.appleBusinessCommands(for: device.kind, family: "Mac", offersLock: false) == [.wipeComputer])
+        }
+    }
+
+    @Test("Apple's server error for a Mac's details: one request, the Mac's sentence, state unknown")
+    func detailsUnavailable() async throws {
+        let rig = AppleCommandRig(appleServer { request in
+            request.method == "GET" && request.path == "/v1/mdmDevices/R-TESTMAC0001/details"
+                ? MockResponse(status: 500, headers: ["Content-Type": "text/html"],
+                               body: Data("<html><body>500 Internal Server Error</body></html>".utf8))
+                : nil
+        })
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let key = try #require(mac.mdm.value?.key)
+        rig.model.appleManagedStates[key] = ABMManagedDeviceDetail(deviceLockStatus: "UNLOCKED", isSupervised: true)
+        do {
+            _ = try await rig.model.appleManagementDetail(for: mac)
+            Issue.record("Expected Apple's details to be unavailable")
+        } catch {
+            #expect(describe(error)
+                    == "Apple Business can’t report this Mac’s state right now. It does this while a Mac is locked or being erased.")
+        }
+        #expect(rig.server.requests.filter { $0.path.hasSuffix("/details") }.count == 1)
+        #expect(rig.model.appleManagedState(for: mac) == nil, "unknown, not the last state read")
+        #expect(!rig.model.appleDetailsMissing.contains(key))
+        #expect(LookupModel.appleDetailUnavailableMessage(for: .mobileDevice)
+                == "Apple Business can’t report this device’s state right now.")
+    }
+
+    @Test("Two readers of one device's details share one request")
+    func oneRead() async throws {
+        let rig = AppleCommandRig(appleServer { request in
+            guard request.method == "GET", request.path == "/v1/mdmDevices/R-TESTMAC0002/details" else { return nil }
+            var answer = MockResponse.json(200, #"{"data":{"type":"mdmDeviceDetails","id":"TESTMAC0002","attributes":{"deviceLockStatus":"UNLOCKED","isSupervised":true}}}"#)
+            answer.delay = 0.3
+            return answer
+        })
+        let mac = try AppleCommandRig.managed("TESTMAC0002")
+        async let first = rig.model.appleManagementDetail(for: mac)
+        async let second = rig.model.appleManagementDetail(for: mac)
+        let answers = try await [first, second]
+        #expect(answers.allSatisfy { $0?.isLocked == false })
+        #expect(rig.server.requests.filter { $0.path.hasSuffix("/details") }.count == 1)
+        // a later read is a new request
+        _ = try await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.server.requests.filter { $0.path.hasSuffix("/details") }.count == 2)
+    }
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.13.1 — Unreleased
+
+- Macs in Apple Business’s built-in device management are shown as Macs again: they get Wipe Computer and the Mac’s FileVault and Firewall rows, and no longer a Lost Mode row.
+- The Wipe Computer confirmation for a Mac in Apple Business’s built-in device management says where the PIN that unlocks the Mac after the erase is: in Apple Business, Devices › Inventory › the Mac, Overview.
+- While a Mac is locked or being erased, Apple Business doesn’t report its state. The inspector now says so at once instead of trying for about a minute, and reads a device’s details once instead of twice.
+- A command Apple Business refuses without giving a reason now says when that happens: when a device has only just enrolled, or when a Mac is already locked or has a lock waiting.
+
 ## 2.13.0 — 2026-12-16
 
 - Device commands for devices in Apple Business’s built-in device management: Wipe Computer for Macs; Clear Passcode, Enable Lost Mode, Play Lost Mode Sound, Disable Lost Mode and Wipe Device for iPhone and iPad; Wipe Device for Apple Vision Pro, Apple TV and Apple Watch. They are in the inspector, the Device menu and the actions for several devices, and their confirmations name the organization. They need the permission “View and manage devices using built-in device management” in Apple Business.

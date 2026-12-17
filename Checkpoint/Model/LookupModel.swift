@@ -538,6 +538,9 @@ final class LookupModel {
     /// "not found" for at the last read: for a few minutes after enrolling,
     /// Apple refuses commands to them without a reason. Memory only.
     var appleDetailsMissing: Set<RecordKey> = []
+    /// The details read running per device, so the inspector's two readers
+    /// share one request (2.13.1).
+    @ObservationIgnored private var appleDetailReads: [RecordKey: Task<ABMManagedDeviceDetail?, any Error>] = [:]
     /// The last command through Apple Business per device, for Check Again
     /// (`appleCommandKey`). Memory only.
     var appleCommandRecords: [String: AppleCommandRecord] = [:]
@@ -2116,14 +2119,57 @@ final class LookupModel {
     /// The management state of a device under Apple's built-in management,
     /// read on selection — the per-device detail is where check-in, FileVault
     /// and the lock, Lost Mode and erase statuses live.
+    ///
+    /// One read per device at a time: a second caller while one runs waits
+    /// for that read instead of sending its own. Apple's server error (2.13.1:
+    /// it answers so while a Mac is locked or being erased) makes the state
+    /// unknown and reads `appleDetailUnavailableMessage(for:)`.
     func appleManagementDetail(for report: DeviceReport) async throws -> ABMManagedDeviceDetail? {
         guard let info = report.mdm.value, info.managedByApple,
               let abmInfo = report.abm.value,
               let abm = clientForOrg(of: abmInfo) else { return nil }
-        let detail = try await abm.appleManagedDeviceDetails(id: info.recordID)
-        appleManagedStates[info.key] = detail
-        if detail == nil { appleDetailsMissing.insert(info.key) } else { appleDetailsMissing.remove(info.key) }
+        let key = info.key
+        let read: Task<ABMManagedDeviceDetail?, any Error>
+        if let running = appleDetailReads[key] {
+            read = running
+        } else {
+            let recordID = info.recordID
+            read = Task { try await abm.appleManagedDeviceDetails(id: recordID) }
+            appleDetailReads[key] = read
+        }
+        let detail: ABMManagedDeviceDetail?
+        do {
+            detail = try await read.value
+        } catch is ABM.ManagedDetailsUnavailable {
+            if appleDetailReads[key] == read { appleDetailReads[key] = nil }
+            appleManagedStates[key] = nil
+            appleDetailsMissing.remove(key)
+            throw AppleDetailUnavailable(message: Self.appleDetailUnavailableMessage(for: info.kind))
+        } catch {
+            if appleDetailReads[key] == read { appleDetailReads[key] = nil }
+            throw error
+        }
+        if appleDetailReads[key] == read { appleDetailReads[key] = nil }
+        appleManagedStates[key] = detail
+        if detail == nil { appleDetailsMissing.insert(key) } else { appleDetailsMissing.remove(key) }
         return detail
+    }
+
+    /// The inspector's text when Apple answers a server error for a built-in
+    /// managed device's details.
+    nonisolated static func appleDetailUnavailableMessage(for kind: DeviceKind) -> String {
+        switch kind {
+        case .computer:
+            "Apple Business can’t report this Mac’s state right now. It does this while a Mac is locked or being erased."
+        case .mobileDevice:
+            "Apple Business can’t report this device’s state right now."
+        }
+    }
+
+    /// Apple answered a server error for a built-in managed device's details.
+    struct AppleDetailUnavailable: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 
     /// The client for the organization a device was found in, falling back to
