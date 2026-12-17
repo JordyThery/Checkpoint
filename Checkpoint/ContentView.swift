@@ -211,6 +211,9 @@ struct ContentView: View {
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: Self.importTypes) { result in
             handleImport(result)
         }
+        // An inspector action's failure (2.14.1): shown by the window, so it
+        // isn't lost when another device is selected while the action runs.
+        .modifier(ActionFailureAlert(model: model))
         // A scope naming a deleted organization would leave the popup blank,
         // and searching them all makes no sense once one is left.
         .onChange(of: settings.abmOrgs.map(\.id)) { model.reconcileABMScope() }
@@ -1395,6 +1398,23 @@ private struct FindingCell: View {
             .help(summary)
         } else {
             Text(report.mdmVerdict == nil ? "—" : "")
+        }
+    }
+}
+
+/// The window's alert for an inspector action that failed (2.14.1).
+private struct ActionFailureAlert: ViewModifier {
+    @Bindable var model: LookupModel
+
+    func body(content: Content) -> some View {
+        content.alert(
+            model.actionFailure?.title ?? "Action Failed",
+            isPresented: Binding(get: { model.actionFailure != nil }, set: { if !$0 { model.actionFailure = nil } }),
+            presenting: model.actionFailure
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { failure in
+            Text(failure.message)
         }
     }
 }

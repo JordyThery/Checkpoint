@@ -125,6 +125,19 @@ struct UnconfirmedCommand: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// An action that failed, for the window's alert (2.14.1).
+struct ActionFailure: Identifiable {
+    let id = UUID()
+    /// "Action Failed", "Lock Computer Not Confirmed"
+    let title: String
+    let message: String
+
+    init(_ error: any Error, title: String?) {
+        self.title = (error as? UnconfirmedCommand)?.title ?? title ?? "Action Failed"
+        message = describe(error)
+    }
+}
+
 /// What a command did, for the status bar: Apple Business's status summary
 /// and device lines; nil for the other products, whose views say "sent to".
 struct CommandReport {

@@ -176,3 +176,36 @@ struct UndoClearTests {
         harness.model.isLoading = false
     }
 }
+
+@Suite("2.14.1: the PreStage scope read again by a refresh")
+@MainActor
+struct PrestageRereadTests {
+    @Test("A refresh reads a failed scope again; a failure after a PreStage change is unknown, never None")
+    func reread() async throws {
+        let fails = Locked(true)
+        let server = macServer { request in
+            guard request.path.contains("computer-prestages"), request.path.hasSuffix("/scope") else { return nil }
+            return fails.value
+                ? .json(403, #"{"httpStatus":403,"errors":[{"code":"FORBIDDEN"}]}"#)
+                : .json(200, #"{"serialsByPrestageId":{"TESTMAC0001":"5"}}"#)
+        }
+        let harness = CommandHarness(server)
+        harness.model.mdmScope = .connection(SavedData.proClientID)
+        await harness.model.lookUp(serialsText: "TESTMAC0001")
+        #expect(harness.model.reports.first?.mdm.value?.prestageReadError != nil)
+
+        // the next refresh reads it again, and the error goes
+        fails.withLock { $0 = false }
+        await harness.model.refreshRows(["TESTMAC0001"])
+        var info = try #require(harness.model.reports.first?.mdm.value)
+        #expect(info.prestageReadError == nil)
+        #expect(info.prestageID == "5")
+
+        // after a PreStage change the read fails: unknown, not None
+        fails.withLock { $0 = true }
+        await harness.model.refreshRows(["TESTMAC0001"], prestageScopeChanged: true)
+        info = try #require(harness.model.reports.first?.mdm.value)
+        #expect(info.prestageReadError != nil)
+        #expect(info.prestageID == nil)
+    }
+}

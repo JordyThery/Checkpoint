@@ -29,7 +29,6 @@ struct DeviceDetailView: View {
     @State private var isCheckingAgain = false
     /// Raised by a failed read's Try Again: the inspector's reads run again.
     @State private var readAttempt = 0
-    @State private var errorMessage: String?
     @State private var pending: PendingAction?
     /// A confirmation with something to type (the PIN, twice).
     @State private var typed: TypedConfirmation?
@@ -80,7 +79,6 @@ struct DeviceDetailView: View {
 
     /// The per-device MDM reads that failed, as `appleReadErrors`.
     /// The failure alert's title for the action that failed.
-    @State private var failureTitle: String?
     @State private var mdmReadErrors: [MDMRead: String] = [:]
     /// True while the declarative status is read, so the row shows progress,
     /// not "Not reported".
@@ -292,14 +290,15 @@ struct DeviceDetailView: View {
             }
         }
         .formStyle(.grouped)
-        .disabled(isWorking)
+        // also while another inspector's action runs: one at a time
+        .disabled(isWorking || model.isActing)
         .overlay {
             // Check Again shows its own spinner, on the button
-            if isWorking && !isCheckingAgain { WorkingOverlay() }
+            if (isWorking || model.isActing) && !isCheckingAgain { WorkingOverlay() }
         }
         .onAppear(perform: syncSelections)
         // The Device menu offers the same actions.
-        .focusedSceneValue(\.deviceActions, isWorking || actionsDimmed ? deviceMenu.dimmed : deviceMenu)
+        .focusedSceneValue(\.deviceActions, isWorking || model.isActing || actionsDimmed ? deviceMenu.dimmed : deviceMenu)
         // Keyed on resolution as well as the serial: a row selected while its
         // lookup is still running resolves without changing serial, and the
         // fetch must re-run once there is a record to fetch detail for.
@@ -367,14 +366,6 @@ struct DeviceDetailView: View {
             }
             .frame(width: 380)
             .fixedSize(horizontal: false, vertical: true)
-        }
-        .alert(
-            failureTitle ?? "Action Failed",
-            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
         }
         .sheet(item: $typed) { item in
             CommandConfirmationSheet(confirmation: item.confirmation, activationLock: item.activationLock) { approval, notifyingUser in
@@ -1665,8 +1656,7 @@ struct DeviceDetailView: View {
                 let (value, note) = try await fetch()
                 revealedSecret = RevealedSecret(title: title, value: value, note: note)
             } catch {
-                failureTitle = "Couldn’t Show \(title)"
-                errorMessage = describe(error)
+                model.actionFailure = ActionFailure(error, title: "Couldn’t Show \(title)")
             }
             isWorking = false
         }
@@ -1838,7 +1828,7 @@ struct DeviceDetailView: View {
     /// One status read of the last Apple Business command, nothing sent:
     /// from its button (which shows a spinner meanwhile) or the Device menu.
     private func checkAgain() {
-        guard !isWorking else { return }
+        guard !isWorking, !model.isActing else { return }
         isCheckingAgain = true
         run(failure: "Couldn’t Check the Command") {
             defer { isCheckingAgain = false }
@@ -1881,9 +1871,9 @@ struct DeviceDetailView: View {
     /// - Parameter failure: the alert's title when it fails, e.g.
     ///   "Couldn’t Change Site"; "Action Failed" without one.
     private func run(successMessage: String? = nil, failure: String? = nil, _ operation: @escaping () async throws -> Void) {
-        // one action at a time: a second click while one runs does nothing
-        guard !isWorking else { return }
-        failureTitle = failure
+        // one action at a time, in the whole window: a second click while
+        // one runs does nothing
+        guard !isWorking, !model.isActing else { return }
         isWorking = true
         model.beginAction()
         model.clearStatus()
@@ -1898,8 +1888,8 @@ struct DeviceDetailView: View {
                 // and not as done.
                 model.report(describe(error), incomplete: true, for: [report.serial])
             } catch {
-                if let unconfirmed = error as? UnconfirmedCommand { failureTitle = unconfirmed.title }
-                errorMessage = describe(error)
+                // shown by the window: kept when another device is selected meanwhile
+                model.actionFailure = ActionFailure(error, title: failure)
                 model.report(describe(error), failed: true, for: [report.serial])
             }
             isWorking = false

@@ -20,8 +20,6 @@ struct BulkActionsView: View {
     /// Check Again is reading: its button shows a spinner.
     @State private var isCheckingAgain = false
     /// The failure alert's title for the action that failed.
-    @State private var failureTitle: String?
-    @State private var errorMessage: String?
     @State private var pending: PendingAction?
     /// The selection as it was when the pending dialog was asked: the dialog
     /// shows these devices and the action goes to them, even when rows load
@@ -136,6 +134,22 @@ struct BulkActionsView: View {
 
     private var mobileCount: Int {
         reports.filter { $0.deviceKind == .mobileDevice }.count
+    }
+
+    /// "Couldn’t load" and why, as the single-device inspector shows it.
+    private func prestageReadFailure(_ message: String) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            WarningLabel("Couldn’t load")
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    /// Why the PreStage of a selected record of this kind is unknown.
+    private func prestageReadError(_ kind: DeviceKind) -> String? {
+        reports.lazy.filter { $0.deviceKind == kind }.compactMap { $0.mdm.value?.prestageReadError }.first
     }
 
     private var reportIDs: [String] {
@@ -308,13 +322,19 @@ struct BulkActionsView: View {
                           || locationMoveCount == 0)
         }
         if capabilities.contains(.prestageScope) {
-            if computerCount > 0 {
+            // A selected record whose PreStage couldn't be read: its PreStage
+            // is unknown, so no picker that would read "None" (2.14.1)
+            if let error = prestageReadError(.computer) {
+                LabeledContent("Computer PreStage") { prestageReadFailure(error) }
+            } else if computerCount > 0 {
                 bulkPicker("Computer PreStage", selection: $computerPrestageSelection, currentState: currentPrestageState(kind: .computer), noneLabel: "None", options: prestageOptions(kind: .computer).map { ($0.id, $0.displayName) })
                 Button(counted("Apply PreStage", prestageMoveCount(.computer))) { ask(.applyComputerPrestage) }
                     .disabled(computerPrestageSelection == .mixed || computerPrestageSelection == currentPrestageState(kind: .computer)
                               || prestageMoveCount(.computer) == 0)
             }
-            if mobileCount > 0 {
+            if let error = prestageReadError(.mobileDevice) {
+                LabeledContent("Mobile Device PreStage") { prestageReadFailure(error) }
+            } else if mobileCount > 0 {
                 bulkPicker("Mobile Device PreStage", selection: $mobilePrestageSelection, currentState: currentPrestageState(kind: .mobileDevice), noneLabel: "None", options: prestageOptions(kind: .mobileDevice).map { ($0.id, $0.displayName) })
                 Button(counted("Apply PreStage", prestageMoveCount(.mobileDevice))) { ask(.applyMobilePrestage) }
                     .disabled(mobilePrestageSelection == .mixed || mobilePrestageSelection == currentPrestageState(kind: .mobileDevice)
@@ -456,7 +476,7 @@ struct BulkActionsView: View {
     /// One status read of the devices' last Apple Business command, nothing
     /// sent: from its button (which shows a spinner meanwhile) or the menu.
     private func checkAgain() {
-        guard !isWorking else { return }
+        guard !isWorking, !model.isActing else { return }
         isCheckingAgain = true
         runOutcome(failure: "Couldn’t Check the Command") {
             defer { isCheckingAgain = false }
@@ -530,10 +550,11 @@ struct BulkActionsView: View {
         // Also while a lookup or the refresh after an Apple write runs: the
         // selection's rows are still changing (the status bar shows the
         // progress), and a count confirmed now could be stale when sent.
-        .disabled(isWorking || model.isLoading)
+        // and while another inspector's action runs: one at a time
+        .disabled(isWorking || model.isActing || model.isLoading)
         .overlay {
             // Check Again shows its own spinner, on the button
-            if isWorking && !isCheckingAgain { WorkingOverlay() }
+            if (isWorking || model.isActing) && !isCheckingAgain { WorkingOverlay() }
         }
         .onAppear(perform: syncSelections)
         // Server-wide and cached for the session; without it the PreStage
@@ -545,20 +566,12 @@ struct BulkActionsView: View {
         }
         .onChange(of: reportIDs) { syncSelections() }
         // The Device menu offers the same actions.
-        .focusedSceneValue(\.deviceActions, isWorking || model.isLoading ? deviceMenu.dimmed : deviceMenu)
+        .focusedSceneValue(\.deviceActions, isWorking || model.isActing || model.isLoading ? deviceMenu.dimmed : deviceMenu)
         .onChange(of: currentMDMState) { _, newValue in mdmSelection = newValue }
         .onChange(of: currentPrestageState(kind: .computer)) { _, newValue in computerPrestageSelection = newValue }
         .onChange(of: currentPrestageState(kind: .mobileDevice)) { _, newValue in mobilePrestageSelection = newValue }
         .onChange(of: currentSiteState) { _, newValue in siteSelection = newValue }
         .onChange(of: currentLocationState) { _, newValue in locationSelection = newValue }
-        .alert(
-            failureTitle ?? "Action Failed",
-            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
         .sheet(item: $typed) { item in
             CommandConfirmationSheet(confirmation: item.confirmation, activationLock: item.activationLock) { approval, notifyingUser in
                 perform(item.action, on: item.reports, approval: approval, notifyingUser: notifyingUser,
@@ -920,9 +933,9 @@ struct BulkActionsView: View {
     /// Runs an action whose outcome may be incomplete (a device that hasn't
     /// answered yet): shown as such, never as done.
     private func runOutcome(failure: String? = nil, _ operation: @escaping () async throws -> CommandReport?) {
-        // one action at a time: a second click while one runs does nothing
-        guard !isWorking else { return }
-        failureTitle = failure
+        // one action at a time, in the whole window: a second click while
+        // one runs does nothing
+        guard !isWorking, !model.isActing else { return }
         // the selection it started from, for its outcome row
         let origin = reports.map(\.serial)
         isWorking = true
@@ -940,8 +953,8 @@ struct BulkActionsView: View {
                 // failure and not as done.
                 model.report(describe(error), incomplete: true, for: origin)
             } catch {
-                if let unconfirmed = error as? UnconfirmedCommand { failureTitle = unconfirmed.title }
-                errorMessage = describe(error)
+                // shown by the window: kept when the selection changes meanwhile
+                model.actionFailure = ActionFailure(error, title: failure)
                 model.report(describe(error), failed: true, for: origin)
             }
             isWorking = false

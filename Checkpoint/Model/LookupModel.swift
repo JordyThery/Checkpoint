@@ -368,6 +368,14 @@ final class LookupModel {
 
     func beginAction() { actionsRunning += 1 }
     func endAction() { actionsRunning = max(0, actionsRunning - 1) }
+    /// An inspector action is under way (2.14.1): one at a time in the
+    /// window, whichever inspector started it, so every inspector's actions
+    /// are dimmed meanwhile.
+    var isActing: Bool { actionsRunning > 0 }
+    /// The last action's failure, shown by the window (2.14.1): kept here,
+    /// not in the inspector, so selecting another device while the action
+    /// runs doesn't lose it.
+    var actionFailure: ActionFailure?
     /// Progress through a lookup. Zero total means no lookup is running, or
     /// one too small to be worth reporting on.
     private(set) var completedLookups = 0
@@ -3670,11 +3678,28 @@ final class LookupModel {
             guard let jamf = makeJamfClient(for: connection), jamf === target.proClient else { return nil }
             async let computers = jamf.computers(serials: serials)
             async let mobileDevices = jamf.mobileDevices(serials: serials)
-            if prestageScopeChanged {
-                async let computerScope = try? jamf.prestageAssignments(family: .computer)
-                async let mobileScope = try? jamf.prestageAssignments(family: .mobileDevice)
-                target.computerPrestageBySerial = await computerScope ?? [:]
-                target.mobilePrestageBySerial = await mobileScope ?? [:]
+            // Read again after a PreStage change, or when the lookup's read
+            // failed. As in the lookup, a failed read is kept as the error:
+            // the PreStage is unknown, never "None" (2.14.1).
+            if prestageScopeChanged || target.computerScopeError != nil || target.mobileScopeError != nil {
+                async let computerScope = Self.attempt { try await jamf.prestageAssignments(family: .computer) }
+                async let mobileScope = Self.attempt { try await jamf.prestageAssignments(family: .mobileDevice) }
+                switch await computerScope {
+                case .success(let scope):
+                    target.computerPrestageBySerial = scope
+                    target.computerScopeError = nil
+                case .failure(let error):
+                    target.computerPrestageBySerial = [:]
+                    target.computerScopeError = describe(error)
+                }
+                switch await mobileScope {
+                case .success(let scope):
+                    target.mobilePrestageBySerial = scope
+                    target.mobileScopeError = nil
+                case .failure(let error):
+                    target.mobilePrestageBySerial = [:]
+                    target.mobileScopeError = describe(error)
+                }
             }
             target.proComputers = await computers
             target.proMobileDevices = await mobileDevices
