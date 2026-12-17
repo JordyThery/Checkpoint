@@ -315,7 +315,11 @@ struct DeviceDetailView: View {
                   model.appleManagedState(for: report) == nil else { return }
             do {
                 let detail = try await model.appleManagementDetail(for: report)
-                if !Task.isCancelled { appleDetail = detail }
+                // a successful re-read replaces an earlier "Couldn’t load"
+                if !Task.isCancelled {
+                    appleDetail = detail
+                    appleReadErrors[.management] = nil
+                }
             } catch {
                 if !Task.isCancelled, !Stopping.isStop(error) { appleReadErrors[.management] = describe(error) }
             }
@@ -1724,7 +1728,7 @@ struct DeviceDetailView: View {
                                            isDestructive: command.isDestructive,
                                            action: unavailable == nil ? { requestCommand(command) } : nil))
             }
-            if let record = model.lastAppleCommand(for: report) {
+            if let record = model.lastAppleCommand(for: report), record.canCheckAgain(report.serial) {
                 actions.add(DeviceMenuItem(id: "checkAgain", title: "Check \(record.title) Again", action: { checkAgain() }))
             }
         }
@@ -1819,12 +1823,15 @@ struct DeviceDetailView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            Button(action: checkAgain) {
-                CheckAgainLabel(isChecking: isCheckingAgain)
+            // only a send Apple gave a command for has a status to read again
+            if record.canCheckAgain(report.serial) {
+                Button(action: checkAgain) {
+                    CheckAgainLabel(isChecking: isCheckingAgain)
+                }
+                .help("Reads the command’s status from Apple Business once more. Nothing is sent to the device.")
+                .accessibilityLabel("Check \(record.title) Again")
+                .accessibilityValue(isCheckingAgain ? "Reading" : "")
             }
-            .help("Reads the command’s status from Apple Business once more. Nothing is sent to the device.")
-            .accessibilityLabel("Check \(record.title) Again")
-            .accessibilityValue(isCheckingAgain ? "Reading" : "")
         }
     }
 

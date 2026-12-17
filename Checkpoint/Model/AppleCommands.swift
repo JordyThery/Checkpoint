@@ -68,6 +68,15 @@ struct AppleCommandRecord {
     let orgID: UUID
     var result: MDMCommand.Result
 
+    /// Whether Check Again can read this device's status: only a send Apple
+    /// gave an execution for has one to read (2.14.1). An unconfirmed send
+    /// has none.
+    func canCheckAgain(_ serial: String) -> Bool {
+        result.executions.contains { execution in
+            execution.serials.contains { $0.caseInsensitiveCompare(serial) == .orderedSame }
+        }
+    }
+
     /// This device's line, e.g. "waiting for the device."
     func line(for serial: String) -> String? {
         result.outcomes.first { $0.target.serial.caseInsensitiveCompare(serial) == .orderedSame }
@@ -88,15 +97,21 @@ struct AppleCommandRecord {
 /// Checkpoint knows not to offer Lock again. Memory only.
 struct AppleLockRecord: Equatable {
     enum State: Equatable {
-        /// Sent, not yet acknowledged (or Apple didn't confirm the send).
+        /// Sent, not yet acknowledged.
         case waiting
+        /// Apple Business didn't confirm the send, or gave no command to
+        /// follow (2.14.1): a lock may be waiting, and Check Again has
+        /// nothing to read.
+        case unconfirmed
         /// The Mac acknowledged it.
         case locked
     }
 
     var state: State
-    /// When Checkpoint learned of this state: a details read showing the Mac
-    /// unlocked with a check-in after it ends the record.
+    /// When the Lock was sent: a details read showing the Mac unlocked with
+    /// a check-in after it ends the record (the Mac checked in after the
+    /// lock and is unlocked, so someone entered the PIN, or the lock never
+    /// arrived and the Mac is readable again).
     var since: Date
 }
 
@@ -248,7 +263,13 @@ extension LookupModel {
             switch appleLockRecord(for: report)?.state {
             case .locked?: return "The Mac is locked. After it’s unlocked with the PIN, Apple Business notices at the Mac’s next check-in."
             case .waiting?: return "A lock is already waiting for this Mac."
+            case .unconfirmed?: return Self.appleLockUnconfirmedReason
             case nil: break
+            }
+            // Apple answers no details while a Mac is locked or being erased:
+            // a second Lock would be rejected or come too late (2.14.1)
+            if let key = report.mdm.value?.key, appleDetailsUnavailable.contains(key) {
+                return Self.appleLockUnreportedReason
             }
         }
         // Apple has no detail for the device yet (just enrolled): it can't be
@@ -272,6 +293,14 @@ extension LookupModel {
     nonisolated static let appleDetailMissingReason =
         "Apple Business doesn’t have this device’s details yet. This can take a few minutes after enrollment."
 
+    /// Why Lock Computer is dimmed after a send Apple Business didn't confirm.
+    nonisolated static let appleLockUnconfirmedReason =
+        "A lock may already be waiting for this Mac: Apple Business didn’t confirm the last one. Check the Mac in Apple Business. Lock is offered again once the Mac checks in unlocked."
+
+    /// Why Lock Computer is dimmed while Apple can't report the Mac.
+    nonisolated static let appleLockUnreportedReason =
+        "Apple Business can’t report this Mac’s state right now, which it does while a Mac is locked or being erased."
+
     /// Why Lock Computer through Apple Business is dimmed for several Macs.
     nonisolated static let appleLockOneMacMessage =
         "Lock Computer through Apple Business goes to one Mac at a time: each Mac gets its own unlock PIN in Apple Business."
@@ -287,17 +316,30 @@ extension LookupModel {
 
     /// Keeps what a Lock Computer's outcomes say of each Mac's lock.
     ///
+    /// The record keeps the time of the send (`since`), also when Check
+    /// Again later reads the lock acknowledged: an unlock and check-in that
+    /// happened before Check Again still end it (2.14.1).
+    ///
     /// - Parameter checkedAgain: from Check Again, where a refusal or failure
     ///   ends a waiting lock; at a send it leaves an earlier one in place.
     func noteAppleLock(_ result: MDMCommand.Result, orgID: UUID, checkedAgain: Bool) {
         let now = appleNow
         for item in result.outcomes {
             let key = Self.appleCommandKey(orgID: orgID, serial: item.target.serial)
+            let since = appleLockRecords[key]?.since ?? now
+            // Apple gave no command to follow for this Mac: nothing to check again
+            let followed = result.executions.contains { execution in
+                execution.serials.contains { $0.caseInsensitiveCompare(item.target.serial) == .orderedSame }
+            }
             switch item.outcome {
             case .acknowledged:
-                if appleLockRecords[key]?.state != .locked { appleLockRecords[key] = AppleLockRecord(state: .locked, since: now) }
-            case .sent, .waitingForDevice, .unconfirmed, .reported:
-                if appleLockRecords[key] == nil { appleLockRecords[key] = AppleLockRecord(state: .waiting, since: now) }
+                if appleLockRecords[key]?.state != .locked { appleLockRecords[key] = AppleLockRecord(state: .locked, since: since) }
+            case .unconfirmed:
+                if appleLockRecords[key] == nil { appleLockRecords[key] = AppleLockRecord(state: .unconfirmed, since: now) }
+            case .sent, .waitingForDevice, .reported:
+                if appleLockRecords[key] == nil {
+                    appleLockRecords[key] = AppleLockRecord(state: followed ? .waiting : .unconfirmed, since: now)
+                }
             case .failed, .rejected, .notProcessed:
                 if checkedAgain, appleLockRecords[key]?.state == .waiting { appleLockRecords[key] = nil }
             case .skipped:
@@ -306,12 +348,20 @@ extension LookupModel {
         }
     }
 
-    /// A details read that shows the Mac unlocked, with a check-in after the
-    /// lock was acknowledged, ends the lock record: someone entered the PIN.
-    /// A Mac reported locked is locked, whoever locked it.
+    /// What a details read says of a lock Checkpoint sent (2.14.1). A Mac
+    /// reported locked is locked, whoever locked it. A Mac shown unlocked
+    /// with a check-in after the send has no lock: someone entered the PIN,
+    /// or a lock that was waiting (or may have been) never arrived. Apple
+    /// answers no details at all while a Mac is locked, so a readable,
+    /// unlocked detail after the send is real evidence.
     func settleAppleLock(_ detail: ABMManagedDeviceDetail, orgID: UUID, serial: String) {
         let key = Self.appleCommandKey(orgID: orgID, serial: serial)
-        guard let record = appleLockRecords[key], record.state == .locked, detail.isLocked == false,
+        guard let record = appleLockRecords[key] else { return }
+        if detail.isLocked == true {
+            if record.state != .locked { appleLockRecords[key] = AppleLockRecord(state: .locked, since: record.since) }
+            return
+        }
+        guard detail.isLocked == false,
               let checkIn = detail.lastCheckInDateTime.flatMap(DateFormatting.parseISO), checkIn > record.since else { return }
         appleLockRecords[key] = nil
     }
@@ -473,7 +523,8 @@ extension LookupModel {
             guard let report = reports.first else { throw ActionError(message: "No device is selected.") }
             return try await checkAppleCommandAgainReport(for: report)
         }
-        guard sharedAppleCommand(for: reports) != nil, let report = reports.first else {
+        guard let shared = sharedAppleCommand(for: reports), let report = reports.first(where: { shared.canCheckAgain($0.serial) })
+                ?? reports.first else {
             throw ActionError(message: "These devices didn’t get the same command. Select one device to check its command.")
         }
         let single = try await checkAppleCommandAgainReport(for: report)
@@ -505,6 +556,10 @@ extension LookupModel {
         guard var record = lastAppleCommand(for: report),
               let org = abmOrgs.first(where: { $0.id == record.orgID }), let abm = makeABMClient(for: org) else {
             throw ActionError(message: "There is no command to check for \(report.serial).")
+        }
+        // an unconfirmed send has no command at Apple to read (2.14.1)
+        guard record.canCheckAgain(report.serial) else {
+            throw ActionError(message: "Apple Business didn’t confirm \(record.title) for \(report.serial), so there is no status to read. Check the device in Apple Business.")
         }
         let executions = record.result.executions.map(\.id)
         record.result = try await abm.checkAgain(record.result)

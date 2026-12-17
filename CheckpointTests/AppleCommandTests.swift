@@ -922,3 +922,113 @@ struct Release2140LockTests {
         #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil)
     }
 }
+
+// MARK: - 2.14.1
+
+@Suite("2.14.1: the Lock bookkeeping")
+@MainActor
+struct Release2141LockTests {
+    private static func stamp(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
+    @Test("A waiting lock ends with a details read after the send that shows the Mac unlocked")
+    func waitingSettledByRead() async throws {
+        let answer = Locked<MockResponse?>(nil)
+        let rig = AppleCommandRig(appleServer { request in
+            if isSend(request) { return created() }
+            if request.method == "GET", request.path.hasPrefix("/v1/mdmCommandExecutions/") {
+                return status([("TESTMAC0001", "Pending", nil)])
+            }
+            return request.path == "/v1/mdmDevices/R-TESTMAC0001/details" ? answer.value : nil
+        })
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        _ = await rig.send(.lockComputer, [mac])
+        #expect(rig.model.appleLockRecord(for: mac)?.state == .waiting)
+        // checked in before the send: still waiting
+        answer.withLock { $0 = macDetails("TESTMAC0001", checkIn: rig.time.now - 600) }
+        _ = try await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.model.appleLockRecord(for: mac)?.state == .waiting)
+        // checked in unlocked after it: no lock is waiting any more
+        rig.time.advance(300)
+        answer.withLock { $0 = macDetails("TESTMAC0001", checkIn: rig.time.now) }
+        _ = try await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.model.appleLockRecord(for: mac) == nil)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil)
+    }
+
+    @Test("A waiting lock that a details read shows locked is locked")
+    func waitingTurnedLocked() throws {
+        let rig = AppleCommandRig(appleCommandServer())
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        let orgID = SavedData.businessID
+        let sent = rig.time.now
+        rig.model.appleLockRecords[LookupModel.appleCommandKey(orgID: orgID, serial: "TESTMAC0001")] =
+            AppleLockRecord(state: .waiting, since: sent)
+        rig.model.settleAppleLock(ABMManagedDeviceDetail(deviceLockStatus: "LOCKED", isSupervised: true),
+                                  orgID: orgID, serial: "TESTMAC0001")
+        #expect(rig.model.appleLockRecord(for: mac) == AppleLockRecord(state: .locked, since: sent))
+    }
+
+    @Test("Check Again keeps the time of the send: an unlock before it still ends the lock")
+    func checkAgainKeepsSendTime() async throws {
+        let word = Locked("Pending")
+        let rig = AppleCommandRig(appleCommandServer(read: { _ in status([("TESTMAC0001", word.value, nil)]) }))
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        _ = await rig.send(.lockComputer, [mac])
+        let waiting = try #require(rig.model.appleLockRecord(for: mac))
+        #expect(waiting.state == .waiting)
+        // the Mac locks, is unlocked with the PIN and checks in; then Check Again
+        rig.time.advance(3600)
+        let unlockedCheckIn = rig.time.now
+        rig.time.advance(600)
+        word.withLock { $0 = "Acknowledged" }
+        _ = try await rig.model.checkAppleCommandAgain(for: mac)
+        #expect(rig.model.appleLockRecord(for: mac) == AppleLockRecord(state: .locked, since: waiting.since))
+        rig.model.settleAppleLock(ABMManagedDeviceDetail(lastCheckInDateTime: Self.stamp(unlockedCheckIn),
+                                                         deviceLockStatus: "UNLOCKED", isSupervised: true),
+                                  orgID: SavedData.businessID, serial: "TESTMAC0001")
+        #expect(rig.model.appleLockRecord(for: mac) == nil, "the check-in came after the send")
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil)
+    }
+
+    @Test("An unconfirmed send: its own state and wording, no Check Again, ended by an unlocked check-in")
+    func unconfirmed() async throws {
+        let answer = Locked<MockResponse?>(nil)
+        let rig = AppleCommandRig(appleServer { request in
+            if isSend(request) { return .json(500, #"{"errors":[{"status":"500","code":"INTERNAL_ERROR"}]}"#) }
+            return request.path == "/v1/mdmDevices/R-TESTMAC0001/details" ? answer.value : nil
+        })
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        _ = await rig.send(.lockComputer, [mac])
+        #expect(rig.sends.count == 1, "a send is never repeated")
+        #expect(rig.model.appleLockRecord(for: mac)?.state == .unconfirmed)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == LookupModel.appleLockUnconfirmedReason)
+        #expect(LookupModel.appleLockUnconfirmedReason.hasPrefix("A lock may already be waiting for this Mac"))
+        // nothing at Apple to read again
+        let record = try #require(rig.model.lastAppleCommand(for: mac))
+        #expect(!record.canCheckAgain("TESTMAC0001"))
+        await #expect(throws: (any Error).self) { _ = try await rig.model.checkAppleCommandAgain(for: mac) }
+        #expect(!rig.server.requests.contains { $0.path.hasPrefix("/v1/mdmCommandExecutions/") })
+        // the Mac checks in unlocked after the send: Lock is offered again
+        rig.time.advance(300)
+        answer.withLock { $0 = macDetails("TESTMAC0001", checkIn: rig.time.now) }
+        _ = try await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.model.appleLockRecord(for: mac) == nil)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil)
+    }
+
+    @Test("Lock is dimmed while Apple can't report the Mac, also with no lock of this session")
+    func unreported() async throws {
+        let answer = Locked<MockResponse?>(MockResponse(status: 500, headers: ["Content-Type": "text/html"],
+                                                        body: Data("<html><body>500</body></html>".utf8)))
+        let rig = AppleCommandRig(appleServer { request in
+            request.method == "GET" && request.path == "/v1/mdmDevices/R-TESTMAC0001/details" ? answer.value : nil
+        })
+        let mac = try AppleCommandRig.managed("TESTMAC0001")
+        _ = try? await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == LookupModel.appleLockUnreportedReason)
+        #expect(rig.model.commandInapplicability(.wipeComputer, for: mac) == nil, "the Wipe stays offered")
+        answer.withLock { $0 = macDetails("TESTMAC0001", checkIn: rig.time.now) }
+        _ = try await rig.model.appleManagementDetail(for: mac)
+        #expect(rig.model.commandInapplicability(.lockComputer, for: mac) == nil)
+    }
+}

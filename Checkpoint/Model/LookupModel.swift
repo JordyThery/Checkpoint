@@ -538,6 +538,10 @@ final class LookupModel {
     /// "not found" for at the last read: for a few minutes after enrolling,
     /// Apple refuses commands to them without a reason. Memory only.
     var appleDetailsMissing: Set<RecordKey> = []
+    /// Macs and devices whose details Apple answered with a server error at
+    /// the last read (2.14.1): it does so while a Mac is locked or being
+    /// erased, so Lock Computer isn't offered for them. Memory only.
+    var appleDetailsUnavailable: Set<RecordKey> = []
     /// The details read running per device, so the inspector's two readers
     /// share one request (2.13.1).
     @ObservationIgnored private var appleDetailReads: [RecordKey: Task<ABMManagedDeviceDetail?, any Error>] = [:]
@@ -765,6 +769,7 @@ final class LookupModel {
         appleLockRecords = appleLockRecords.filter { !$0.key.hasPrefix(prefix) }
         appleManagedStates = appleManagedStates.filter { $0.key.connectionID != id }
         appleDetailsMissing = appleDetailsMissing.filter { $0.connectionID != id }
+        appleDetailsUnavailable = appleDetailsUnavailable.filter { $0.connectionID != id }
         editedConnections.insert(id)
         guard let jamf = jamfClients.removeValue(forKey: id)?.client else { return }
         pendingForget = Task { await jamf.forgetToken() }
@@ -2180,6 +2185,7 @@ final class LookupModel {
             if appleDetailReads[key] == read { appleDetailReads[key] = nil }
             appleManagedStates[key] = nil
             appleDetailsMissing.remove(key)
+            appleDetailsUnavailable.insert(key)
             throw AppleDetailUnavailable(message: Self.appleDetailUnavailableMessage(for: info.kind))
         } catch {
             if appleDetailReads[key] == read { appleDetailReads[key] = nil }
@@ -2187,6 +2193,7 @@ final class LookupModel {
         }
         if appleDetailReads[key] == read { appleDetailReads[key] = nil }
         appleManagedStates[key] = detail
+        appleDetailsUnavailable.remove(key)
         if let detail, let orgID = info.connectionID { settleAppleLock(detail, orgID: orgID, serial: report.serial) }
         if detail == nil { appleDetailsMissing.insert(key) } else { appleDetailsMissing.remove(key) }
         return detail

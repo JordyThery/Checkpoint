@@ -388,7 +388,7 @@ struct BulkActionsView: View {
                                        isDestructive: command.isDestructive,
                                        action: unavailable == nil ? { requestCommand(command) } : nil))
         }
-        if let record = model.sharedAppleCommand(for: reports) {
+        if let record = model.sharedAppleCommand(for: reports), reports.contains(where: { record.canCheckAgain($0.serial) }) {
             actions.add(DeviceMenuItem(id: "checkAgain", title: "Check \(record.title) Again", action: { checkAgain() }))
         }
         return actions
@@ -616,12 +616,15 @@ struct BulkActionsView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            Button(action: checkAgain) {
-                CheckAgainLabel(isChecking: isCheckingAgain)
+            // only a send Apple gave a command for has a status to read again
+            if reports.contains(where: { record.canCheckAgain($0.serial) }) {
+                Button(action: checkAgain) {
+                    CheckAgainLabel(isChecking: isCheckingAgain)
+                }
+                .help("Reads the command’s status from Apple Business once more. Nothing is sent to the devices.")
+                .accessibilityLabel("Check \(record.title) Again")
+                .accessibilityValue(isCheckingAgain ? "Reading" : "")
             }
-            .help("Reads the command’s status from Apple Business once more. Nothing is sent to the devices.")
-            .accessibilityLabel("Check \(record.title) Again")
-            .accessibilityValue(isCheckingAgain ? "Reading" : "")
         }
     }
 
