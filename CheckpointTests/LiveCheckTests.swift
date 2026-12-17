@@ -362,7 +362,9 @@ struct TestDevices {
             _ = try await client.send(HTTPRequest(method: "DELETE", path: JamfClassic.path(Self.computers, id: id), accept: "application/json"),
                                       privilege: "Delete Computers")
         } else {
-            try await client.deleteMobileDevice(id: id)
+            // the guarded network lets through only what this run created
+            try await client.deleteMobileDevice(id: id, approval: try MDMCommand.ConfirmedAction.deleteJamfProRecords
+                .answered(destination: client.commandDestination), underTests: .allowed)
         }
     }
 

@@ -90,9 +90,12 @@ nonisolated struct AppleRig {
         self.pem = pem ?? key.pemRepresentation
         let log = ActivityLog()
         self.log = log
+        let pemText = self.pem
+        // a mock server: JTKit's refusal of Apple writes under tests is lifted (2.0.0)
         client = ABMClient(clientID: kind == .business ? "BUSINESSAPI.abc" : "SCHOOLAPI.def",
-                           keyID: kind == .business ? "key-1" : "key-2", privateKeyPEM: self.pem, kind: kind,
-                           connectionName: "Lab Org", log: log, session: server.session, clock: time.clock)
+                           keyID: kind == .business ? "key-1" : "key-2", privateKey: { pemText }, kind: kind,
+                           connectionName: "Lab Org", log: log, session: server.session, clock: time.clock,
+                           commandsUnderTests: .allowed)
     }
 
     var signIns: [RecordedRequest] { server.requests.filter { $0.path == AppleFixtures.tokenPath } }

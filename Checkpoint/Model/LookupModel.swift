@@ -1573,7 +1573,7 @@ final class LookupModel {
     }
 
     /// Permanently releases the devices from the organization.
-    func releaseFromABM(reports: [DeviceReport]) async throws {
+    func releaseFromABM(reports: [DeviceReport], approval: MDMCommand.Confirmation.Approval?) async throws {
         if let reason = releaseUnavailabilityReason(for: reports) { throw ActionError(message: reason) }
         let (org, abm) = try actingOrg(for: reports)
         let serials = reports.filter { $0.abm.value.map { !$0.isReleased } ?? false }.map(\.serial)
@@ -1584,12 +1584,13 @@ final class LookupModel {
             serials: serials,
             refreshing: serials
         ) {
-            try await watch([try await abm.submitActivity(.release, serials: serials)], with: abm, sent: serials.count)
+            try await watch([try await abm.submitActivity(.release, serials: serials, approval: approval)], with: abm, sent: serials.count)
         }
     }
 
     /// Assigns the devices to an MDM server, or unassigns them when `serverID` is nil.
-    func setMDMServer(reports: [DeviceReport], to serverID: String?) async throws {
+    func setMDMServer(reports: [DeviceReport], to serverID: String?,
+                      approval: MDMCommand.Confirmation.Approval?) async throws {
         let (org, abm) = try actingOrg(for: reports)
         let inOrg = reports.filter { $0.abm.value.map { !$0.isReleased } ?? false }
         guard !inOrg.isEmpty else { throw ActionError(message: "None of the selected devices are in \(org.displayName).") }
@@ -1617,7 +1618,8 @@ final class LookupModel {
             var sent = 0
             var notSubmitted: (any Error)?
             if let serverID {
-                activityIDs.append(try await abm.submitActivity(.assign, serials: serials, mdmServerID: serverID))
+                activityIDs.append(try await abm.submitActivity(.assign, serials: serials, mdmServerID: serverID,
+                                                                approval: approval))
                 sent = serials.count
             } else {
                 // One activity per current server. When one can't be
@@ -1626,7 +1628,9 @@ final class LookupModel {
                 // followed and reported.
                 for (server, batch) in unassignByServer.sorted(by: { $0.key < $1.key }) {
                     do {
-                        activityIDs.append(try await abm.submitActivity(.unassign, serials: batch, mdmServerID: server))
+                        // one confirmation for every server's batch: JTKit takes each device once
+                        activityIDs.append(try await abm.submitActivity(.unassign, serials: batch, mdmServerID: server,
+                                                                        approval: approval))
                         sent += batch.count
                     } catch {
                         guard !activityIDs.isEmpty else { throw error }
@@ -1649,7 +1653,8 @@ final class LookupModel {
     /// Assigns the devices to an MDM server and schedules a migration due by
     /// `deadline`. Unlike a plain assignment they stay enrolled in their
     /// current service until they migrate, so nothing is erased.
-    func scheduleMigration(reports: [DeviceReport], to serverID: String, deadline: Date) async throws {
+    func scheduleMigration(reports: [DeviceReport], to serverID: String, deadline: Date,
+                           approval: MDMCommand.Confirmation.Approval?) async throws {
         try await submitMigrationActivity(
             .assignWithMigrationDeadline,
             // A released device has left the organization: nothing to migrate,
@@ -1657,25 +1662,29 @@ final class LookupModel {
             reports: appleTargets(.scheduleMigration(server: serverID, deadline: deadline), reports: reports),
             mdmServerID: serverID,
             deadline: deadline,
-            emptyMessage: "None of the selected devices can be migrated."
+            emptyMessage: "None of the selected devices can be migrated.",
+            approval: approval
         )
     }
 
     /// Moves the deadline of a migration already under way.
-    func updateMigrationDeadline(reports: [DeviceReport], deadline: Date) async throws {
+    func updateMigrationDeadline(reports: [DeviceReport], deadline: Date,
+                                 approval: MDMCommand.Confirmation.Approval?) async throws {
         try await submitMigrationActivity(
             .updateMigrationDeadline,
             reports: reports.filter { $0.abm.value?.device.hasActiveMigration == true },
             deadline: deadline,
-            emptyMessage: "None of the selected devices have a migration in progress."
+            emptyMessage: "None of the selected devices have a migration in progress.",
+            approval: approval
         )
     }
 
-    func cancelMigration(reports: [DeviceReport]) async throws {
+    func cancelMigration(reports: [DeviceReport], approval: MDMCommand.Confirmation.Approval?) async throws {
         try await submitMigrationActivity(
             .cancelMigration,
             reports: reports.filter { $0.abm.value?.device.hasActiveMigration == true },
-            emptyMessage: "None of the selected devices have a migration in progress."
+            emptyMessage: "None of the selected devices have a migration in progress.",
+            approval: approval
         )
     }
 
@@ -1684,7 +1693,8 @@ final class LookupModel {
         reports: [DeviceReport],
         mdmServerID: String? = nil,
         deadline: Date? = nil,
-        emptyMessage: String
+        emptyMessage: String,
+        approval: MDMCommand.Confirmation.Approval?
     ) async throws {
         let (org, abm) = try actingOrg(for: reports)
         let serials = reports.map(\.serial)
@@ -1711,7 +1721,8 @@ final class LookupModel {
                 type,
                 serials: serials,
                 mdmServerID: mdmServerID,
-                migrationDeadline: deadline
+                migrationDeadline: deadline,
+                approval: approval
             )
             // Apple applies activities asynchronously, so watch it before re-reading.
             return try await watch([activityID], with: abm, sent: serials.count)
@@ -2415,7 +2426,16 @@ final class LookupModel {
                 run.failures += group.map { "\($0.serial): \(Self.removedConnectionMessage)" }
                 continue
             }
-            run += await removeRecords(group, connection: connection, approval: approval)
+            // the one confirmation named every connection; each connection's
+            // part is tied to it here, for exactly its records (JTKit 2.0.0)
+            let part: MDMCommand.Confirmation.Approval
+            do {
+                part = try connectionApproval(for: group.map(\.serial), on: connection)
+            } catch {
+                run.failures += group.map { "\($0.serial): \(describe(error))" }
+                continue
+            }
+            run += await removeRecords(group, connection: connection, approval: part)
         }
         await refreshRows(Array(Set(entries.map(\.serial))))
         try run.check("removed")
@@ -2519,15 +2539,15 @@ final class LookupModel {
         for (index, entry) in entries.enumerated() {
             do {
                 if let school {
-                    try await school.trash(udid: entry.info.recordID)
+                    try await school.trash(udid: entry.info.recordID, approval: approval)
                 } else if let intune {
                     try await intune.perform(.deleteRecord, intuneDeviceID: entry.info.recordID, approval: approval)
                 } else if let jamf {
                     switch entry.info.kind {
                     case .computer:
-                        try await jamf.deleteComputer(id: entry.info.recordID)
+                        try await jamf.deleteComputer(id: entry.info.recordID, approval: approval)
                     case .mobileDevice:
-                        try await jamf.deleteMobileDevice(id: entry.info.recordID)
+                        try await jamf.deleteMobileDevice(id: entry.info.recordID, approval: approval)
                     }
                 }
                 run.done += 1
@@ -3018,9 +3038,11 @@ final class LookupModel {
         referenceABMOrg.flatMap { makeABMClient(for: $0) }
     }
 
-    /// JTKit's own refusal of Apple Business commands under tests: `.allowed`
-    /// only when a unit test on a mock server passed `UnderTestGuards.off`;
-    /// otherwise JTKit detects tests itself (a demo network is exempt there).
+    /// JTKit's own refusal under tests of Apple Business commands and Apple
+    /// writes, and (JTKit 2.0.0) of record deletes and Move to Trash:
+    /// `.allowed` only when a unit test on a mock server passed
+    /// `UnderTestGuards.off`; otherwise JTKit detects tests itself (a demo
+    /// network is exempt there).
     nonisolated static func appleCommandPolicy(for guards: UnderTestGuards) -> TestRun.CommandPolicy {
         guards.isOffForMockServer ? .allowed : .refusedUnderTests(log: .commands)
     }
@@ -3098,7 +3120,8 @@ final class LookupModel {
             }
             return secret
         }, log: log, session: demoSource?.session ?? session,
-           commandGuard: guards(for: .mdm(config)).commands, waits: waits) else { return nil }
+           commandGuard: guards(for: .mdm(config)).commands,
+           recordWritesUnderTests: Self.appleCommandPolicy(for: underTest), waits: waits) else { return nil }
         jamfClients[config.id] = (config, client)
         return client
     }
@@ -3156,7 +3179,9 @@ final class LookupModel {
         guard let secret, !secret.isEmpty else { return nil }
         let session = demoSource(for: .mdm(config))?.session ?? session
         guard let client = JamfSchoolClient(config: config, secret: secret, log: log, session: session,
-                                            commandGuard: guards(for: .mdm(config)).commands, waits: waits) else { return nil }
+                                            commandGuard: guards(for: .mdm(config)).commands,
+                                            recordWritesUnderTests: Self.appleCommandPolicy(for: underTest),
+                                            waits: waits) else { return nil }
         jamfSchoolClients[config.id] = (config, client)
         return client
     }

@@ -50,9 +50,8 @@ extension LookupModel {
             message: product.removeRecordConsequence,
             irreversible: product != .jamfSchool, namesConnection: true,
             connectionName: connection.displayName, isDestructive: true)
-        return product == .intune
-            ? Self.intuneDeleteRecord(as: confirmation, serials: withRecords.map(\.serial), connectionName: connection.displayName)
-            : confirmation
+        return Self.removal(confirmation, product: product, serials: withRecords.map(\.serial),
+                            connectionName: connection.displayName, destination: connectionDestination(connection))
     }
 
     /// One record beside the working one (the inspector's stale record).
@@ -63,9 +62,38 @@ extension LookupModel {
             action: product.removeRecordAction, subject: serial, count: 1, message: product.removeRecordConsequence,
             irreversible: product != .jamfSchool, namesConnection: true,
             connectionName: connection?.displayName, isDestructive: true)
-        return product == .intune
-            ? Self.intuneDeleteRecord(as: confirmation, serials: [serial], connectionName: connection?.displayName)
-            : confirmation
+        return Self.removal(confirmation, product: product, serials: [serial], connectionName: connection?.displayName,
+                            destination: connection.flatMap { connectionDestination($0) })
+    }
+
+    /// A removal's confirmation tied to its connection (JTKit 2.0.0), as
+    /// JTKit takes it: Intune's Delete Record as its command, Jamf Pro's
+    /// delete and Jamf School's Move to Trash as their action.
+    nonisolated static func removal(_ confirmation: MDMCommand.Confirmation, product: MDMProduct, serials: [String],
+                                    connectionName: String?,
+                                    destination: MDMCommand.Destination?) -> MDMCommand.Confirmation {
+        switch product {
+        case .intune:
+            intuneDeleteRecord(as: confirmation, serials: serials, connectionName: connectionName, destination: destination)
+        case .jamfPro: confirmation.confirming(.deleteJamfProRecords, destination: destination)
+        case .jamfSchool: confirmation.confirming(.moveToTrash, destination: destination)
+        }
+    }
+
+    /// The stale-record cleanup's part on one connection: its one confirmation
+    /// named every connection and was answered for all of the records, so each
+    /// connection's records go with an approval tied to that connection and
+    /// for exactly those records. Called only after that answer was checked.
+    func connectionApproval(for serials: [String], on connection: MDMConnection) throws -> MDMCommand.Confirmation.Approval {
+        let product = connection.product
+        let shown = MDMCommand.Confirmation(
+            action: serials.count == 1 ? product.removeRecordAction : product.removeRecordActionPlural,
+            subject: serials.first, count: serials.count, message: product.removeRecordConsequence,
+            irreversible: product != .jamfSchool, namesConnection: true,
+            connectionName: connection.displayName, isDestructive: true)
+        let confirmation = Self.removal(shown, product: product, serials: serials, connectionName: connection.displayName,
+                                        destination: connectionDestination(connection))
+        return try confirmation.approve(typedCount: confirmation.typedCount.map(String.init) ?? "")
     }
 
     /// The stale-record cleanup. It can span connections, which its message
@@ -80,17 +108,18 @@ extension LookupModel {
         // Intune's Delete Record is sent only with an approval: this one
         // confirmation answers for every record in the cleanup.
         guard entries.contains(where: { connection(for: $0.info)?.product == .intune }) else { return confirmation }
-        return Self.intuneDeleteRecord(as: confirmation, serials: entries.map(\.serial), connectionName: nil)
+        return Self.intuneDeleteRecord(as: confirmation, serials: entries.map(\.serial), connectionName: nil, destination: nil)
     }
 
     /// Intune's Delete Record is JTKit's command, sent only with the approval
     /// of a confirmation built from its plan. That confirmation shows and asks
     /// exactly what `shown` does (its title, text, button and number to type).
     nonisolated static func intuneDeleteRecord(as shown: MDMCommand.Confirmation, serials: [String],
-                                               connectionName: String?) -> MDMCommand.Confirmation {
+                                               connectionName: String?,
+                                               destination: MDMCommand.Destination?) -> MDMCommand.Confirmation {
         let targets = serials.map { MDMCommand.Target(serial: $0, recordID: "", kind: .computer) }
         var confirmation = MDMCommand.Confirmation(.deleteRecord, plan: MDMCommand.deleteRecord.plan(for: targets, on: .intune),
-                                                   on: .intune, connectionName: connectionName)
+                                                   on: .intune, connectionName: connectionName, destination: destination)
         confirmation.title = shown.title
         confirmation.message = shown.message
         confirmation.connectionLine = shown.connectionLine
@@ -170,6 +199,8 @@ extension LookupModel {
             server: serverName, currentServer: current, deadline: write.deadline,
             currentDeadlines: receiving.compactMap { $0.abm.value?.device.migrationDeadline },
             explanation: explanation)
+            // tied to this organization; JTKit takes each device once (2.0.0)
+            .confirming(.apple(write.type), destination: makeABMClient(for: org)?.commandDestination)
     }
 
     nonisolated static func skipReason(_ type: ABM.ActivityType, org: String) -> String {
@@ -192,11 +223,12 @@ extension LookupModel {
         let receiving = appleTargets(write, reports: reports)
         try Self.checkAppleApproval(approval, count: receiving.count)
         switch write {
-        case .setServer(let server): try await setMDMServer(reports: receiving, to: server)
-        case .release: try await releaseFromABM(reports: receiving)
-        case .scheduleMigration(let server, let deadline): try await scheduleMigration(reports: receiving, to: server, deadline: deadline)
-        case .updateDeadline(let deadline): try await updateMigrationDeadline(reports: receiving, deadline: deadline)
-        case .cancelMigration: try await cancelMigration(reports: receiving)
+        case .setServer(let server): try await setMDMServer(reports: receiving, to: server, approval: approval)
+        case .release: try await releaseFromABM(reports: receiving, approval: approval)
+        case .scheduleMigration(let server, let deadline):
+            try await scheduleMigration(reports: receiving, to: server, deadline: deadline, approval: approval)
+        case .updateDeadline(let deadline): try await updateMigrationDeadline(reports: receiving, deadline: deadline, approval: approval)
+        case .cancelMigration: try await cancelMigration(reports: receiving, approval: approval)
         }
     }
 

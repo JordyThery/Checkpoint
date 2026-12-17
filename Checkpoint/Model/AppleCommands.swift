@@ -366,7 +366,17 @@ extension LookupModel {
         if product == .appleBusiness {
             return appleCommandOrg(for: reports).flatMap { makeABMClient(for: $0) }?.commandDestination
         }
-        return mdmActionConnection(for: reports).flatMap { makeJamfClient(for: $0) }?.commandDestination
+        return mdmActionConnection(for: reports).flatMap { connectionDestination($0) }
+    }
+
+    /// The connection a confirmation is tied to (JTKit 2.0.0): its approval
+    /// is refused by every other one. Nil when its client can't be made.
+    func connectionDestination(_ connection: MDMConnection) -> MDMCommand.Destination? {
+        switch connection.product {
+        case .jamfPro: makeJamfClient(for: connection)?.commandDestination
+        case .jamfSchool: makeJamfSchoolClient(for: connection)?.commandDestination
+        case .intune: makeIntuneClient(for: connection)?.commandDestination
+        }
     }
 
     // MARK: Sending through Apple Business

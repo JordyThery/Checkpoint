@@ -77,10 +77,18 @@ actor JamfSchoolClient {
     private let client: JamfSchool.Client
     /// Refuses every MDM command under tests (a second check after the model's).
     private let commandGuard: ActionGuard
+    /// JTKit's own refusal of Move to Trash under tests (2.0.0).
+    private let recordWritesUnderTests: TestRun.CommandPolicy
+    /// This instance, for a confirmation (JTKit 2.0.0): its approval is
+    /// refused by any other connection.
+    nonisolated let commandDestination: MDMCommand.Destination
 
     init?(config: MDMConnection, secret: String, log: ActivityLog? = nil, session: URLSession = .shared,
-          commandGuard: ActionGuard = .off, waits: RequestWaits? = nil) {
+          commandGuard: ActionGuard = .off,
+          recordWritesUnderTests: TestRun.CommandPolicy = .refusedUnderTests(log: .commands),
+          waits: RequestWaits? = nil) {
         self.commandGuard = commandGuard
+        self.recordWritesUnderTests = recordWritesUnderTests
         let recorder = RequestRecorder(session: session, log: log,
                                        service: ActivityService.jamfSchool.label, connection: config.displayName,
                                        waits: waits)
@@ -89,6 +97,7 @@ actor JamfSchoolClient {
         guard let client = try? JamfSchool.Client(address: config.apiBaseURL, networkID: config.account, apiKey: secret,
                                                   recorder: recorder, recordsDeviceAnswers: true) else { return nil }
         self.client = client
+        commandDestination = client.commandDestination
     }
 
     // MARK: Devices
@@ -179,8 +188,11 @@ actor JamfSchoolClient {
 
     /// Moves the record to the trash. Unlike a Jamf Pro deletion this can be
     /// undone: Jamf School keeps the record and can restore it.
-    func trash(udid: String) async throws {
-        try await client.trash(udid: udid)
+    ///
+    /// - Parameter approval: the answered Move to Trash confirmation, tied to
+    ///   this instance (JTKit 2.0.0); it covers its records, each once.
+    func trash(udid: String, approval: MDMCommand.Confirmation.Approval?) async throws {
+        try await client.trash(udid: udid, approval: approval, underTests: recordWritesUnderTests)
     }
 
     /// Moves devices to another location, twenty per request, reporting per

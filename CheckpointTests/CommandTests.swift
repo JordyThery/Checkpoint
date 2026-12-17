@@ -952,7 +952,7 @@ struct CommandApprovalTests {
         let shown = MDMCommand.Confirmation(action: "Remove Stale Records", subject: "TESTMAC0001", count: 3,
                                             message: "Removes 3 on Example Intune.", irreversible: true,
                                             connectionName: nil, isDestructive: true)
-        let confirmation = LookupModel.intuneDeleteRecord(as: shown, serials: ["A", "B", "C"], connectionName: nil)
+        let confirmation = LookupModel.intuneDeleteRecord(as: shown, serials: ["A", "B", "C"], connectionName: nil, destination: nil)
         #expect(confirmation.title == shown.title && confirmation.message == shown.message)
         #expect(confirmation.connectionLine == nil && confirmation.typedCount == 3)
         #expect(confirmation.actionTitle == shown.actionTitle)

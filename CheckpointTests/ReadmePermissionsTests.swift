@@ -155,7 +155,10 @@ struct ReadmePermissionsTests {
             { try await jamf.setSite("1", computerID: "1") }, { try await jamf.setSite("1", mobileDeviceID: "1") },
             { _ = try await jamf.departmentNames() }, { _ = try await jamf.buildingNames() },
             { try await jamf.setAssetTag("LAB-01", computerID: "1") }, { try await jamf.setAssetTag("LAB-01", mobileDeviceID: "1") },
-            { try await jamf.deleteComputer(id: "1") }, { try await jamf.deleteMobileDevice(id: "1") },
+            { try await jamf.deleteComputer(id: "1", approval: try MDMCommand.ConfirmedAction.deleteJamfProRecords
+                    .answered(destination: jamf.commandDestination), underTests: .allowed) },
+            { try await jamf.deleteMobileDevice(id: "1", approval: try MDMCommand.ConfirmedAction.deleteJamfProRecords
+                    .answered(destination: jamf.commandDestination), underTests: .allowed) },
             { _ = try await jamf.fileVaultKey(computerID: "1") }, { _ = try await jamf.recoveryLockPassword(computerID: "1") },
             { _ = try await jamf.deviceLockPIN(computerID: "1") },
             { _ = try await jamf.localAdminAccounts(managementID: "m-1") },
@@ -292,7 +295,8 @@ struct ReadmePermissionsTests {
         var config = MDMConnection(name: "School", product: .jamfSchool)
         config.baseURL = "https://school.example.com"
         config.account = "999001"
-        let school = try #require(JamfSchoolClient(config: config, secret: "SECRET-api-key", session: server.session))
+        let school = try #require(JamfSchoolClient(config: config, secret: "SECRET-api-key", session: server.session,
+                                                   recordWritesUnderTests: .allowed))
 
         // Test Connection and a lookup: what no connection works without.
         _ = try? await school.verify()
@@ -306,14 +310,16 @@ struct ReadmePermissionsTests {
         _ = try? await school.locations()
         _ = try? await school.setAssetTag(udid: Self.udid, assetTag: "LAB-01")
         _ = try? await school.move(udids: [Self.udid], toLocation: "1")
-        _ = try? await school.trash(udid: Self.udid)
+        _ = try? await school.trash(udid: Self.udid, approval: try MDMCommand.ConfirmedAction.moveToTrash
+            .answered(destination: school.commandDestination))
         for kind in [Checkpoint.DeviceKind.computer, .mobileDevice] {
             // Lost Mode is listed dimmed and never sent (no API for it)
             for command in MDMCommand.commands(for: kind, product: .jamfSchool) where !command.isLostMode {
                 let target = MDMCommand.Target.jamfSchool(serial: Self.serial, udid: Self.udid, kind: kind.commandKind)
                 let plan = command.plan(for: [target], on: .jamfSchool)
                 let approval = command.needsApproval(on: .jamfSchool)
-                    ? try MDMCommand.Confirmation(command, plan: plan, on: .jamfSchool, connectionName: "School").approve()
+                    ? try MDMCommand.Confirmation(command, plan: plan, on: .jamfSchool, connectionName: "School",
+                                                  destination: school.commandDestination).approve()
                     : nil
                 _ = try await school.send(command, to: [target], approval: approval)
             }

@@ -538,6 +538,8 @@ actor JamfClient {
     private let authMethod: MDMAuthMethod
     /// Refuses every MDM command under tests (a second check after the model's).
     private let commandGuard: ActionGuard
+    /// JTKit's own refusal of record deletes under tests (2.0.0).
+    private let recordWritesUnderTests: TestRun.CommandPolicy
     /// JTKit's client, or why the connection can't make one (e.g. an
     /// Environment ID that isn't a UUID), thrown at the first request.
     private let client: Result<JamfPlatform.Client, JamfPlatform.APIError>
@@ -549,6 +551,7 @@ actor JamfClient {
     ///   - waits: where waits before a retry show while they last.
     init?(config: MDMConnection, secret: @escaping @Sendable () throws -> String,
           log: ActivityLog? = nil, session: URLSession = .shared, commandGuard: ActionGuard = .off,
+          recordWritesUnderTests: TestRun.CommandPolicy = .refusedUnderTests(log: .commands),
           waits: RequestWaits? = nil) {
         // An Entra app registration can't sign in to Jamf Pro; the editor
         // offers it only for Intune.
@@ -559,6 +562,7 @@ actor JamfClient {
                                        waits: waits)
         authMethod = config.authMethod
         self.commandGuard = commandGuard
+        self.recordWritesUnderTests = recordWritesUnderTests
         do {
             client = .success(try JamfPlatform.Client(connection: config.connection, secret: secret, recorder: recorder))
         } catch let error as JamfPlatform.APIError {
@@ -744,12 +748,14 @@ actor JamfClient {
         try? client.get().commandDestination
     }
 
-    func deleteComputer(id: String) async throws {
-        try await jamf().deleteComputer(id: id)
+    /// - Parameter approval: the answered Delete Record confirmation, tied
+    ///   to this connection (JTKit 2.0.0); it covers its records, each once.
+    func deleteComputer(id: String, approval: MDMCommand.Confirmation.Approval?) async throws {
+        try await jamf().deleteComputer(id: id, approval: approval, underTests: recordWritesUnderTests)
     }
 
-    func deleteMobileDevice(id: String) async throws {
-        try await jamf().deleteMobileDevice(id: id)
+    func deleteMobileDevice(id: String, approval: MDMCommand.Confirmation.Approval?) async throws {
+        try await jamf().deleteMobileDevice(id: id, approval: approval, underTests: recordWritesUnderTests)
     }
 
     // MARK: Asset tags (JTKit)

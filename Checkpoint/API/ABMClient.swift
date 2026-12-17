@@ -300,11 +300,17 @@ nonisolated final class ABMClient: Sendable {
     }
 
     /// Sends a write; Apple's activity ID, nil when it returned none.
+    ///
+    /// - Parameter approval: the answered confirmation of the write, tied to
+    ///   this organization (JTKit 2.0.0): JTKit sends nothing without it, and
+    ///   each of its devices only once.
     @discardableResult
     func submitActivity(_ type: ActivityType, serials: [String], mdmServerID: String? = nil,
-                        migrationDeadline: Date? = nil) async throws -> String? {
+                        migrationDeadline: Date? = nil,
+                        approval: MDMCommand.Confirmation.Approval?) async throws -> String? {
         try writeGuard.check("Apple \(type.rawValue), \(LookupModel.deviceCount(serials.count))")
-        return try await client.submit(try ABM.Activity(type, serials: serials, serverID: mdmServerID, deadline: migrationDeadline))
+        return try await client.submit(try ABM.Activity(type, serials: serials, serverID: mdmServerID, deadline: migrationDeadline),
+                                       approval: approval)
     }
 
     /// Sends a device command through Apple Business's built-in device
