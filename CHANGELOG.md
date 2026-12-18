@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.14.1 — Unreleased
+## 2.14.1 — 2026-12-18
 
 - After a Jamf Pro, Jamf School or Intune connection is edited to point at another server, the devices looked up before the edit take no command, record change, removal or secret read until they are looked up again. On another server the same record number can belong to another device.
 - Lock Computer through Apple Business:
