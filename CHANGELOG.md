@@ -14,7 +14,7 @@
 - Success messages count the devices or records the action changed, not every selected device.
 - The confirmation texts fit what is confirmed: the PIN text for one Mac or several, and for a wipe; the number to type for records and for Apple Business changes.
 - Every Delete Record, Move to Trash and Apple Business or Apple School Manager change goes only to the connection or organization its confirmation named, and only once.
-- “MDM server” is now “device management service”, as in Apple Business: in the column, the filter, the inspector, the Device menu, the bulk actions and the activity log.
+- “MDM server” is now “device management service”, as in Apple Business: in the column, the filter, the inspector, the Device menu, the bulk actions, the confirmations and the activity log.
 
 ## 2.14.0 — 2026-12-17
 

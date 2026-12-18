@@ -964,7 +964,7 @@ struct AppleDialogTests {
         #expect(release.dialogMessage == """
             On “Apple Business Manager”.
 
-            The device will be removed from your organization and can no longer be assigned to an MDM server. This can’t be undone through the API.
+            The device will be removed from your organization and can no longer be assigned to a device management service. This can’t be undone through the API.
             """)
         #expect(release.actionTitle == "Release from Organization")
         let cancel = try #require(harness.model.appleConfirmation(.cancelMigration, reports: [report]))
@@ -982,7 +982,7 @@ struct AppleDialogTests {
         #expect(release.typedCount == 2)
         #expect(release.explanation == "1 of the 3 selected devices are released or not in Apple Business Manager, so it isn’t included.")
         let unassign = try #require(harness.model.appleConfirmation(.setServer(nil), reports: [try AppleHarness.device("A")] + reports))
-        #expect(unassign.title == "Unassign from MDM Server — 2 Devices")
+        #expect(unassign.title == "Unassign from Device Management Service — 2 Devices")
         #expect(harness.model.appleConfirmation(.cancelMigration, reports: reports) == nil)
     }
 
