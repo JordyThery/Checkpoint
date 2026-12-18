@@ -133,6 +133,20 @@ nonisolated struct UnderTestGuards: Sendable {
     /// them through (an inactive `shared` doesn't).
     private(set) var isOffForMockServer = false
 
+    /// Set only by `allowingFencedRecordWrites()`: the release check's
+    /// fenced delete of its own test record. Only then (or on a mock server)
+    /// does JTKit's own refusal of record deletes let them through.
+    private(set) var isOffForFencedRecordWrites = false
+
+    /// These guards with record changes let through, for the release check's
+    /// fenced Delete Record only; every other guard unchanged.
+    func allowingFencedRecordWrites() -> UnderTestGuards {
+        var guards = self
+        guards.recordWrites = .off
+        guards.isOffForFencedRecordWrites = true
+        return guards
+    }
+
     /// For unit tests whose requests go to a mock server only.
     static let off: UnderTestGuards = {
         var guards = UnderTestGuards(commands: .off, appleWrites: .off, secretReads: .off, recordWrites: .off)

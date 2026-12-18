@@ -3090,6 +3090,13 @@ final class LookupModel {
         guards.isOffForMockServer ? .allowed : .refusedUnderTests(log: .commands)
     }
 
+    /// JTKit's own refusal under tests of Delete Record and Move to Trash
+    /// (2.0.0): as `appleCommandPolicy`, and also `.allowed` for the release
+    /// check's fenced delete of its own test record.
+    nonisolated static func recordDeletePolicy(for guards: UnderTestGuards) -> TestRun.CommandPolicy {
+        guards.isOffForFencedRecordWrites ? .allowed : appleCommandPolicy(for: guards)
+    }
+
     func makeABMClient(for config: ABMConfig) -> ABMClient? {
         // A kept client first: it is dropped whenever the organization or its
         // key changes (`forgetClients`), so the Keychain is read only when a
@@ -3164,7 +3171,7 @@ final class LookupModel {
             return secret
         }, log: log, session: demoSource?.session ?? session,
            commandGuard: guards(for: .mdm(config)).commands,
-           recordWritesUnderTests: Self.appleCommandPolicy(for: underTest), waits: waits) else { return nil }
+           recordWritesUnderTests: Self.recordDeletePolicy(for: underTest), waits: waits) else { return nil }
         jamfClients[config.id] = (config, client)
         return client
     }
@@ -3223,7 +3230,7 @@ final class LookupModel {
         let session = demoSource(for: .mdm(config))?.session ?? session
         guard let client = JamfSchoolClient(config: config, secret: secret, log: log, session: session,
                                             commandGuard: guards(for: .mdm(config)).commands,
-                                            recordWritesUnderTests: Self.appleCommandPolicy(for: underTest),
+                                            recordWritesUnderTests: Self.recordDeletePolicy(for: underTest),
                                             waits: waits) else { return nil }
         jamfSchoolClients[config.id] = (config, client)
         return client

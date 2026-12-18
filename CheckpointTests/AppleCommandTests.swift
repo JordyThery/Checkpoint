@@ -592,6 +592,20 @@ struct AppleCommandReviewTests {
         #expect(!LookupModel.appleCommandPolicy(for: .off).refuses)
     }
 
+    @Test("JTKit lets a record delete through only for a mock server or the release check's fence")
+    func recordDeleteLayers() {
+        let inactive = UnderTestGuards(commands: .off, appleWrites: .off, secretReads: .off, recordWrites: .off)
+        #expect(LookupModel.recordDeletePolicy(for: inactive).refuses, "an inactive guard isn’t the fence")
+        #expect(LookupModel.recordDeletePolicy(for: UnderTestGuards.shared).refuses)
+        #expect(!LookupModel.recordDeletePolicy(for: .off).refuses)
+        let fenced = UnderTestGuards.shared.allowingFencedRecordWrites()
+        #expect(!LookupModel.recordDeletePolicy(for: fenced).refuses)
+        #expect(!fenced.recordWrites.isActive)
+        #expect(fenced.commands.isActive && fenced.appleWrites.isActive && fenced.secretReads.isActive,
+                "the fence opens record changes only")
+        #expect(LookupModel.appleCommandPolicy(for: fenced).refuses, "the fence doesn't open Apple commands")
+    }
+
     @Test("A serial listed twice is one Activation Lock row")
     func activationLockRowsUnique() throws {
         let report = try AppleCommandRig.managed("TESTMAC0001")

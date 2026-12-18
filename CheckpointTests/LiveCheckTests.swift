@@ -192,7 +192,7 @@ final class LiveModel {
         let settings = AppSettings(defaults: defaults, secrets: secrets)
         precondition(!settings.holdsSavedConnections)
         var guards = UnderTestGuards.shared
-        if allowingRecordWrites { guards.recordWrites = .off }
+        if allowingRecordWrites { guards = guards.allowingFencedRecordWrites() }
         model = LookupModel(settings: settings, log: activity, session: session, underTest: guards)
     }
 
