@@ -827,7 +827,7 @@ struct AppleWriteTests {
         })
         #expect(byServer == ["S1": ["A", "B"], "S2": ["C"]])
         let action = try #require(harness.actions.first)
-        #expect(action.detail == "Unassigned 3 devices from their MDM server")
+        #expect(action.detail == "Unassigned 3 devices from their device management service")
         #expect(action.connection == "Apple Business Manager")
         #expect(action.service == "Apple Business")
     }

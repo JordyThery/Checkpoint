@@ -98,7 +98,7 @@ enum DeviceMenuCatalog {
     /// Apple's actions, as the inspector's Apple section.
     static let apple: [Slot] = [
         Slot(id: "apply", title: "Apply MDM Assignment"),
-        Slot(id: "unassign", title: "Unassign from MDM Server"),
+        Slot(id: "unassign", title: "Unassign from Device Management Service"),
         Slot(id: "scheduleMigration", title: "Assign with Migration Deadline"),
         Slot(id: "updateDeadline", title: "Update Deadline"),
         Slot(id: "cancelMigration", title: "Cancel Migration", isDestructive: true),

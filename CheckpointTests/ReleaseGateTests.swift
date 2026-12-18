@@ -284,7 +284,7 @@ struct PartialWriteTests {
         harness.model.reports = reports
         let text = try #require(await message { try await harness.model.setMDMServer(reports: reports, to: nil) })
         await harness.model.backgroundRefresh?.value
-        #expect(text.hasPrefix("Unassigned 2 devices from their MDM server."))
+        #expect(text.hasPrefix("Unassigned 2 devices from their device management service."))
         #expect(text.contains("1 of 2 devices weren’t sent"))
         #expect(harness.server.requests.contains { $0.path == "/v1/orgDeviceActivities/ACT-1" }, "the first was followed")
         #expect(harness.actions.last?.isFailure == true)

@@ -19,7 +19,7 @@ Enter serial numbers — typed, pasted, imported from a text or CSV file, or tak
 
 | Apple Business / Apple School Manager | Jamf Pro | Jamf School | Intune |
 | --- | --- | --- | --- |
-| Assignment status and assigned MDM server | Record and device name | Record and device name | Record and device name |
+| Assignment status and assigned device management service | Record and device name | Record and device name | Record and device name |
 | Activation Lock state, and whether it is an MDM or a user lock | Managed and supervised state | Managed and supervised state | Managed and supervised state |
 | Migration status and deadline | PreStage scope and site | Location and Apple ADE profile | Compliance state |
 | Warranty and AppleCare coverage | Enrollment, inventory and contact dates | Last check-in | Enrollment date and last sync |

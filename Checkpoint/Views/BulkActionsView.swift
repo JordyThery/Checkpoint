@@ -267,7 +267,7 @@ struct BulkActionsView: View {
     private var appleActions: some View {
         let appleServers = model.mdmServers(for: model.appleActionOrg(for: reports))
         bulkPicker(
-            "MDM Server",
+            "Device Management Service",
             selection: $mdmSelection,
             currentState: currentMDMState,
             noneLabel: "Unassigned",
@@ -275,7 +275,7 @@ struct BulkActionsView: View {
         )
         Button(counted("Apply MDM Assignment", abmCount)) { ask(.applyMDM) }
             .disabled(abmCount == 0 || mdmSelection == .mixed || mdmSelection == currentMDMState)
-        Button(counted("Unassign from MDM Server", assignedCount)) { ask(.unassignMDM) }
+        Button(counted("Unassign from Device Management Service", assignedCount)) { ask(.unassignMDM) }
             .disabled(assignedCount == 0)
         if migratableCount > 0 {
             DatePicker("Migration Deadline", selection: $migrationDeadline, in: migrationDeadlineRange)
@@ -374,7 +374,7 @@ struct BulkActionsView: View {
             let applies = mdmSelection != .mixed && mdmSelection != currentMDMState
             actions.add(DeviceMenuItem(id: "apply", title: counted("Apply MDM Assignment", abmCount),
                                        action: applies ? { ask(.applyMDM) } : nil))
-            actions.add(DeviceMenuItem(id: "unassign", title: counted("Unassign from MDM Server", assignedCount),
+            actions.add(DeviceMenuItem(id: "unassign", title: counted("Unassign from Device Management Service", assignedCount),
                                        action: assignedCount > 0 ? { ask(.unassignMDM) } : nil))
             if migratableCount > 0 {
                 let schedules = mdmSelection.appliedID != nil && mdmSelection != .mixed && mdmSelection != currentMDMState

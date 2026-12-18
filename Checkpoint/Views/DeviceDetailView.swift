@@ -887,7 +887,7 @@ struct DeviceDetailView: View {
 
     @ViewBuilder
     private func abmActions(_ info: ABMInfo) -> some View {
-        Picker("MDM Server", selection: $mdmSelection) {
+        Picker("Device Management Service", selection: $mdmSelection) {
             // not "Unassigned" when Apple says it is assigned but the server
             // couldn't be read
             Text(info.assignmentUnknown ? "Unknown" : "Unassigned").tag(String?.none)
@@ -899,10 +899,10 @@ struct DeviceDetailView: View {
         }
         Button("Apply MDM Assignment") { pending = .applyMDM }
             .disabled(mdmSelection == info.mdmServerID)
-        Button("Unassign from MDM Server") { pending = .unassignMDM }
+        Button("Unassign from Device Management Service") { pending = .unassignMDM }
             .disabled(info.mdmServerID == nil)
         if info.assignmentUnknown {
-            Text("Apple reports the device as assigned, but which MDM server couldn’t be read.")
+            Text("Apple reports the device as assigned, but which device management service couldn’t be read.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -911,7 +911,7 @@ struct DeviceDetailView: View {
             DatePicker("New Deadline", selection: $migrationDeadline, in: migrationDeadlineRange)
             Button("Update Deadline") { pending = .updateDeadline }
             Button("Cancel Migration", role: .destructive) { pending = .cancelMigration }
-            Text("Canceling stops only the scheduled migration. The device stays assigned to \(info.mdmServerName ?? "the new server").")
+            Text("Canceling stops only the scheduled migration. The device stays assigned to \(info.mdmServerName ?? "the new device management service").")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } else if info.device.isMdmMigrationCapable == true {
@@ -1687,7 +1687,7 @@ struct DeviceDetailView: View {
             let releaseUnavailable = model.releaseUnavailabilityReason(for: [report])
             actions.add(DeviceMenuItem(id: "apply", title: "Apply MDM Assignment",
                                        action: mdmSelection == info.mdmServerID ? nil : { pending = .applyMDM }))
-            actions.add(DeviceMenuItem(id: "unassign", title: "Unassign from MDM Server",
+            actions.add(DeviceMenuItem(id: "unassign", title: "Unassign from Device Management Service",
                                        action: info.mdmServerID == nil ? nil : { pending = .unassignMDM }))
             if info.device.hasActiveMigration {
                 actions.add(DeviceMenuItem(id: "updateDeadline", title: "Update Deadline", action: { pending = .updateDeadline }))

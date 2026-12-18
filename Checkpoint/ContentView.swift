@@ -535,7 +535,7 @@ struct ContentView: View {
                                  options: options.appleOrgs, noneCount: 0)
             }
             if options.showServers {
-                assignmentPicker("MDM Server", selection: $filters.mdmServer,
+                assignmentPicker("Device Management Service", selection: $filters.mdmServer,
                                  options: options.servers, noneCount: options.serverNone)
             }
             if options.showMDMConnections {
@@ -741,7 +741,7 @@ struct ContentView: View {
             }
             .customizationID("appleOrg")
         }
-        TableColumn("MDM Server Assignment", value: \.mdmServerText) { (report: DeviceReport) in
+        TableColumn("Device Management Service", value: \.mdmServerText) { (report: DeviceReport) in
             FetchText(state: report.abm) { $0.mdmServerName ?? ($0.isReleased ? "—" : $0.assignmentUnknown ? "Unknown" : "None") }
         }
         .customizationID("mdmServer")

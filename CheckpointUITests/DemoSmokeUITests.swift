@@ -88,7 +88,7 @@ final class DemoSmokeUITests: JTKitUITestCase {
         let total = String(countText().split(separator: " ").first ?? "")
         XCTAssertEqual(countText(), "\(total) of \(total) devices", "Not every device is shown")
         // The column groups: Apple, the finding (All Connections only) and the MDM side.
-        for header in ["Serial Number", "Finding", "Apple Business", "MDM Server Assignment", "Connection", "Device Name"] {
+        for header in ["Serial Number", "Finding", "Apple Business", "Device Management Service", "Connection", "Device Name"] {
             XCTAssertTrue(any(header).waitForExistence(timeout: 10), "No \(header) column")
         }
         // Records from Jamf Pro and Intune, side by side.
@@ -279,7 +279,7 @@ final class DemoSmokeUITests: JTKitUITestCase {
         select(mac1)
         tap(app.menuBars.menuBarItems["Device"], timeout: 10)
         XCTAssertTrue(app.menuItems["Open in Jamf Pro"].firstMatch.exists, "The Device menu has no Open in Jamf Pro")
-        XCTAssertTrue(app.menuItems["Unassign from MDM Server"].firstMatch.exists, "The Device menu has no Apple actions")
+        XCTAssertTrue(app.menuItems["Unassign from Device Management Service"].firstMatch.exists, "The Device menu has no Apple actions")
         // a command that doesn't apply to a Mac is listed, dimmed
         let lockDevice = app.menuItems["Lock Device"].firstMatch
         XCTAssertTrue(lockDevice.exists, "The Device menu hides a command that doesn't apply")

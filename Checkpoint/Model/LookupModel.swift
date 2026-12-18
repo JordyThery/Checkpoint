@@ -1648,7 +1648,7 @@ final class LookupModel {
         let serials = serverID == nil ? unassignByServer.values.flatMap { $0 } : inOrg.map(\.serial)
         let serverName = serverID.flatMap { id in allMDMServers.first { $0.id == id }?.name } ?? serverID
         let summary = serverName.map { "Assigned \(Self.deviceCount(serials)) to \($0)" }
-            ?? "Unassigned \(Self.deviceCount(serials)) from \(serials.count == 1 ? "its" : "their") MDM server"
+            ?? "Unassigned \(Self.deviceCount(serials)) from \(serials.count == 1 ? "its" : "their") device management service"
 
         try await recordingActivity(org, summary, serials: serials, refreshing: inOrg.map(\.serial)) {
             var activityIDs: [String?] = []
@@ -4159,7 +4159,7 @@ final class LookupModel {
            others.allSatisfy({ isStale($0, beside: primary) }) {
             return .staleElsewhere(stale: names(others))
         }
-        let service = abm.mdmServerName ?? "an MDM server"
+        let service = abm.mdmServerName ?? "a device management service"
         if others.isEmpty {
             return .unverified("Assigned to \(service); the record’s enrollment can’t confirm it")
         }

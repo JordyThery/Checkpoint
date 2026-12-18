@@ -75,7 +75,7 @@ struct ConnectionsTab: View {
             let client = ABMClient(clientID: org.clientID, keyID: org.keyID, privateKeyPEM: secret,
                                    kind: org.kind, connectionName: org.displayName, log: log, session: session)
             let count = try await client.verify()
-            return "Connected · \(count) MDM server\(count == 1 ? "" : "s") visible"
+            return "Connected · \(count) device management service\(count == 1 ? "" : "s") visible"
         case .mdm(let server) where server.product == .intune:
             guard let client = LookupModel.intuneClient(for: server, secret: { secret }, log: log, session: session) else {
                 throw ConnectionTestError("Enter a tenant ID, client ID and client secret first.")

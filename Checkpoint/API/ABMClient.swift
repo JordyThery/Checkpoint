@@ -88,9 +88,9 @@ extension ABM.AuditEvent {
             default: "Added to the organization"
             }
         case "DEVICE_ASSIGNED_TO_SERVER":
-            targetServerName.map { "Assigned to \($0)" } ?? "Assigned to an MDM server"
+            targetServerName.map { "Assigned to \($0)" } ?? "Assigned to a device management service"
         case "DEVICE_UNASSIGNED_FROM_SERVER":
-            sourceServerName.map { "Unassigned from \($0)" } ?? "Unassigned from its MDM server"
+            sourceServerName.map { "Unassigned from \($0)" } ?? "Unassigned from its device management service"
         case "DEVICE_REMOVED_FROM_ORG":
             releaseEntityType?.uppercased() == "RESELLER"
                 ? "Released by the reseller" : "Released from the organization"

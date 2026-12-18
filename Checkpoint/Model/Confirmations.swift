@@ -219,7 +219,7 @@ extension LookupModel {
     nonisolated static func skipReason(_ type: ABM.ActivityType, org: String) -> String {
         switch type {
         case .assign, .release: "are released or not in \(org)"
-        case .unassign: "have no MDM server"
+        case .unassign: "have no device management service"
         case .assignWithMigrationDeadline: "can’t be migrated"
         case .updateMigrationDeadline, .cancelMigration: "have no migration in progress"
         }
