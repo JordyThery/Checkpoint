@@ -2,19 +2,13 @@
 
 ## 2.14.1 — 2026-12-18
 
-- After a Jamf Pro, Jamf School or Intune connection is edited to point at another server, the devices looked up before the edit take no command, record change, removal or secret read until they are looked up again. On another server the same record number can belong to another device.
-- Lock Computer through Apple Business:
-  - A lock that is still waiting now ends when the inspector reads the Mac’s details and they show it unlocked, with a check-in after the lock was sent.
-  - Check Again counts from when the lock was sent, so an unlock before Check Again still counts.
-  - When Apple Business didn’t confirm the send, Lock is dimmed with “A lock may already be waiting for this Mac”, and Check Again, which would have nothing to read, isn’t offered.
-  - Lock is dimmed while Apple Business can’t report the Mac’s state, which it does while a Mac is locked or being erased, also after Checkpoint is opened again.
-- The inspector no longer keeps “Couldn’t load” for a device’s Apple management state after a later read succeeds.
-- One action runs at a time in the window, whichever device’s inspector started it. Selecting another device while an action runs no longer hides its error message.
-- After a PreStage change, a PreStage that couldn’t be read again shows “Couldn’t load” instead of “None”, and an earlier read error goes once a read succeeds. For several devices, the PreStage picker isn’t offered while a selected device’s PreStage is unknown.
-- Success messages count the devices or records the action changed, not every selected device.
-- The confirmation texts fit what is confirmed: the PIN text for one Mac or several, and for a wipe; the number to type for records and for Apple Business changes.
-- Every Delete Record, Move to Trash and Apple Business or Apple School Manager change goes only to the connection or organization its confirmation named, and only once.
-- “MDM server” is now “device management service”, as in Apple Business: in the column, the filter, the inspector, the Device menu, the bulk actions, the confirmations and the activity log.
+- When a Jamf Pro, Jamf School or Intune connection is changed to another server, devices looked up before the change take no action until you look them up again.
+- Lock Computer through Apple Business: a lock clears once Apple Business reports the Mac unlocked. Lock is dimmed while Apple Business can’t report the Mac’s state or a lock may still be waiting.
+- One action runs at a time, and its error stays visible when you select another device.
+- A PreStage or Apple management state that can’t be read shows “Couldn’t load”, and clears after a later read succeeds.
+- Success messages count only what the action changed, and confirmations describe exactly what you confirm.
+- Delete Record, Move to Trash and every Apple Business or Apple School Manager change go only to the connection or organization named in the confirmation.
+- “MDM server” is now “device management service”, as in Apple Business.
 
 ## 2.14.0 — 2026-12-17
 
