@@ -187,9 +187,9 @@ extension LookupModel {
         return org.kind == .school ? "Apple School Manager has no device commands." : nil
     }
 
-    /// "“Lab Org” was changed after these devices were looked up. …"
+    /// "“Lab Org” has changed since the lookup. …"
     nonisolated static func editedOrganizationMessage(_ name: String) -> String {
-        "“\(name)” was changed after these devices were looked up. Look them up again before sending a command."
+        "“\(name)” has changed since the lookup. Look up again before sending a command."
     }
 
     /// Why no command can be sent for this selection, or nil: the Apple
@@ -311,8 +311,8 @@ extension LookupModel {
         "A lock may already be waiting for this Mac: Apple Business didn’t confirm the last one. Check the Mac in Apple Business. Lock is offered again once the Mac checks in unlocked."
 
     /// Why Lock Computer is dimmed while Apple can't report the Mac.
-    nonisolated static let appleLockUnreportedReason =
-        "Apple Business can’t report this Mac’s state right now, which it does while a Mac is locked or being erased."
+    /// The inspector's own sentence for it: same condition, same sentence.
+    nonisolated static let appleLockUnreportedReason = appleDetailUnavailableMessage(for: .computer)
 
     /// Why Lock Computer through Apple Business is dimmed for several Macs.
     nonisolated static let appleLockOneMacMessage =

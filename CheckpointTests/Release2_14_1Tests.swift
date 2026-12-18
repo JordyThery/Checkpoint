@@ -16,7 +16,7 @@ struct EditedConnectionTests {
 
         harness.model.forgetClients(for: SavedData.proClientID)
         let reason = try #require(harness.model.mdmActionUnavailableReason(for: [mac]))
-        #expect(reason.hasSuffix("Look them up again before acting on their records."))
+        #expect(reason.hasSuffix("Look up again before acting on its records."))
         #expect(await harness.send(.wipeComputer, [mac], pin: "123456") == reason)
         #expect(await harness.send(.blankPush, [mac]) == reason)
         await #expect(throws: (any Error).self) { try await harness.deleteRecords([mac]) }
@@ -56,12 +56,12 @@ struct Release2141TextTests {
 
     @Test("The number's footer says what it counts")
     func countFooter() {
-        #expect(CommandConfirmationSheet.countFooter(.commandDevices, count: 3, action: "Wipe Computer")
+        #expect(CommandConfirmationSheet.countFooter(.commandDevices, count: 3)
                 == "Type 3 to confirm that the command goes to 3 devices.")
-        #expect(CommandConfirmationSheet.countFooter(.records, count: 3, action: "Delete Records")
-                == "Type 3 to confirm: Delete Records, 3 records.")
-        #expect(CommandConfirmationSheet.countFooter(.appleDevices, count: 2, action: "Release")
-                == "Type 2 to confirm: Release, 2 devices.")
+        #expect(CommandConfirmationSheet.countFooter(.records, count: 3)
+                == "Type 3 to confirm that 3 records are removed.")
+        #expect(CommandConfirmationSheet.countFooter(.appleDevices, count: 2)
+                == "Type 2 to confirm that the change goes to 2 devices.")
         let delete = MDMCommand.Confirmation(action: "Delete Records", subject: nil, count: 2, message: "", irreversible: true,
                                              connectionName: "Lab", isDestructive: true)
         #expect(TypedConfirmation(confirmation: delete, action: .deleteRecord, reports: []).counting == .records)

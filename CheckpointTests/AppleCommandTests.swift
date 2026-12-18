@@ -565,9 +565,9 @@ struct AppleCommandReviewTests {
         #expect(rig.model.appleCommandRecords.isEmpty)
         #expect(rig.model.appleManagedStates.isEmpty)
         let message = try #require(rig.model.appleCommandUnavailableReason(for: [report]))
-        #expect(message.hasSuffix("Look them up again before sending a command."))
+        #expect(message.hasSuffix("Look up again before sending a command."))
         let sent = await rig.send(.lockComputer, [report], approval: .some(nil))
-        #expect(sent.hasSuffix("Look them up again before sending a command."))
+        #expect(sent.hasSuffix("Look up again before sending a command."))
         #expect(rig.sends.isEmpty)
     }
 

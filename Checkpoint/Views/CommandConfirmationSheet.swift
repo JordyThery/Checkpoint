@@ -49,11 +49,11 @@ struct CommandConfirmationSheet: View {
     }
 
     /// The number's footer (2.14.1), saying what it counts.
-    static func countFooter(_ counting: TypedConfirmation.Counting, count: Int, action: String) -> String {
+    static func countFooter(_ counting: TypedConfirmation.Counting, count: Int) -> String {
         switch counting {
         case .commandDevices: "Type \(count) to confirm that the command goes to \(count) devices."
-        case .records: "Type \(count) to confirm: \(action), \(count) records."
-        case .appleDevices: "Type \(count) to confirm: \(action), \(count) devices."
+        case .records: "Type \(count) to confirm that \(count) records are removed."
+        case .appleDevices: "Type \(count) to confirm that the change goes to \(count) devices."
         }
     }
 
@@ -158,7 +158,7 @@ struct CommandConfirmationSheet: View {
                                   prompt: Text("Type \(count)"))
                             .focused($focused, equals: .count)
                     } footer: {
-                        Text(Self.countFooter(counting, count: count, action: confirmation.actionTitle))
+                        Text(Self.countFooter(counting, count: count))
                     }
                 }
             }

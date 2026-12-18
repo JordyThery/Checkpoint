@@ -1261,7 +1261,7 @@ final class LookupModel {
     /// credentials): its rows' record IDs belong to the server they were
     /// read from, and on another one the same ID is another device.
     nonisolated static func editedConnectionMessage(_ name: String) -> String {
-        "“\(name)” was changed after these devices were looked up. Look them up again before acting on their records."
+        "“\(name)” has changed since the lookup. Look up again before acting on its records."
     }
 
     /// What to call the place a record lives, for sentences and cells:
