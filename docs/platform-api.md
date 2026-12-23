@@ -59,7 +59,7 @@ Permissions are granted per capability on the integration, rather than per privi
 | Managed local administrator accounts and passwords | `local-admin-passwords:read` |
 | The rotation time quoted before a local administrator password is shown | `local-admin-passwords:update` |
 | Blueprint names on declarations | `blueprints:read` |
-| Declaration status, read from the platform rather than parsed | `declarations:read`, plus `devices:read` to resolve the device |
+| Declaration status, read from the platform rather than parsed, and the enforced software update target (`GET pro/v1/dss-declarations/{id}`) | `declarations:read`, plus `devices:read` to resolve the device |
 | Device compliance | `device-compliance-information:read`, and `conditional-access:read` to check whether the integration is on |
 
 Device compliance takes two scopes because Checkpoint asks two questions: whether the Device Compliance integration is switched on at all, and what it says about a given device. Without `conditional-access:read` the first answer is simply unknown, and the per-device read decides on its own.

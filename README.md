@@ -157,7 +157,7 @@ Checkpoint reads and changes devices only with the permissions you grant it. The
 | Buildings — Read (`buildings:read`) | Optional. The building name in the inspector | `GET pro/v1/buildings` |
 | Conditional access device compliance — Read (`device-compliance-information:read`) | Optional. Device compliance in the inspector | `GET pro/v1/conditional-access/device-compliance-information/…` |
 | Intune conditional access configuration — Read (`conditional-access:read`) | Optional. Checking whether the Device Compliance integration is on | `GET pro/v1/conditional-access/device-compliance/feature-toggle` |
-| Declarations reporting — Read (`declarations:read`) | Optional. Declaration status read from the platform instead of parsed | `GET ddm/report/v1/devices/{id}/declarations` |
+| Declarations reporting — Read (`declarations:read`) | Optional. Declaration status read from the platform instead of parsed, and the enforced software update target | `GET ddm/report/v1/devices/{id}/declarations`, `GET pro/v1/dss-declarations/{id}` |
 | Blueprints — Read (`blueprints:read`) | Optional. Blueprint names on declarations | `GET blueprints/v1/blueprints` |
 | Devices — Update (`devices:update`) | Optional. Changing a device’s asset tag or site | `PATCH pro/v4/computers-inventory-detail/{id}`, `PATCH pro/v2/mobile-devices/{id}` |
 | Device actions — Execute (`device-actions:execute`) | Optional. Restart, Shut Down, Clear Passcode, Lost Mode, Send Blank Push and Redeploy Jamf Framework | `POST pro/v2/mdm/commands`, `POST device-actions/v1/devices/{id}/restart` |

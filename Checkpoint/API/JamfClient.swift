@@ -984,6 +984,9 @@ actor JamfClient {
     }
 
     /// Reads one declaration, returning it only if it enforces a software update.
+    /// Over the Platform API, `GET pro/v1/dss-declarations/{id}` needs
+    /// `declarations:read`; without it the target is simply not shown (the
+    /// README's and docs/platform-api.md's permission tables say so).
     private func updateEnforcement(declarationID: String, kind: DeviceKind) async throws -> JamfUpdateEnforcement? {
         struct Payload: Decodable {
             let TargetOSVersion: String?
