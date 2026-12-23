@@ -73,3 +73,54 @@ struct DemoSwitchWhileBusyTests {
         #expect(settings.demo.isOn)
     }
 }
+
+// MARK: - M2: a connection that couldn't be read beside one with a record
+
+@MainActor
+@Suite("All Connections: a connection that couldn't be read")
+struct UnreadConnectionTests {
+    static let proID = UUID(uuidString: "EEEEEEEE-0000-4000-8000-00000000D201")!
+    static let schoolID = UUID(uuidString: "EEEEEEEE-0000-4000-8000-00000000D202")!
+    static let connections = """
+    [{"id":"\(proID)","baseURL":"https://pro.example.com","name":"Pro A","region":"us","environmentID":"","account":"client-1","tenantID":"","authMethod":"apiClient","product":"pro"},\
+    {"id":"\(schoolID)","baseURL":"https://school.example.com","name":"School S","region":"us","environmentID":"","account":"999001","tenantID":"","authMethod":"apiClient","product":"school"}]
+    """
+
+    /// Jamf Pro holds `TESTMAC0001`; Jamf School refuses every read.
+    static func server() -> MockServer {
+        readServer { request in
+            if request.url.host() == "school.example.com" { return .json(403, #"{"code":403,"message":"Forbidden"}"#) }
+            if request.path.hasSuffix("/computers-inventory") {
+                return .json(200, #"{"totalCount":1,"results":[{"id":"7","general":{"name":"Lab Mac","managementId":"M-7","managed":true},"hardware":{"serialNumber":"TESTMAC0001"}}]}"#)
+            }
+            if request.path.hasSuffix("/mobile-devices/detail") { return .json(200, #"{"totalCount":0,"results":[]}"#) }
+            return nil
+        }
+    }
+
+    @Test("The row keeps the record found, names the unread connection, and counts as couldn't be read")
+    func unreadConnectionCounts() async throws {
+        let fixture = Fixture(apple: nil, mdm: Self.connections)
+        fixture.secrets.setSecret("SECRET-a", for: "jamf.\(Self.proID.uuidString)")
+        fixture.secrets.setSecret("SECRET-s", for: "jamf.\(Self.schoolID.uuidString)")
+        let server = Self.server()
+        let model = LookupModel(settings: fixture.settings(), session: server.session, underTest: .off)
+        model.mdmScope = .allConnections
+        await model.lookUp(serialsText: "TESTMAC0001")
+        let row = try #require(model.reports.first)
+        #expect(row.mdm.value?.connectionID == Self.proID)
+        #expect(row.unreadConnections == ["School S"])
+        #expect(model.failedSerials == ["TESTMAC0001"], "Look Up Failed Again reads it")
+        #expect(DeviceFilters.Issue.readFailed.matches(row))
+    }
+
+    @Test("A consistent finding is unverified while a connection's device read failed")
+    func consistentUnverified() {
+        #expect(LookupModel.settled(.consistent, unreadEvidence: [], unreadRecords: ["School S"])
+                == .unverified("Couldn’t read School S, so this can’t be settled"))
+        #expect(LookupModel.settled(.assignedElsewhere(expected: "Pro A", actual: ["School S"]), unreadEvidence: ["Pro A"],
+                                    unreadRecords: ["School S"])
+                == .unverified("Couldn’t read School S and Pro A, so this can’t be settled"))
+        #expect(LookupModel.settled(.consistent, unreadEvidence: ["Pro A"]) == .consistent, "ADE evidence alone leaves it")
+    }
+}

@@ -81,7 +81,7 @@ All Connections reads two Platform API connections to different environments sep
 
 ## When a read fails
 
-A device that Apple or the MDM couldn’t read shows “Couldn’t load” with the reason in its tooltip and in the inspector, never an empty answer. When a lookup ends with such devices, the status bar says how many, the filter **Couldn’t be read** finds them, and **Look Up Failed Again** reads only those devices, so the others don’t spend Apple’s per-minute limit again. A PreStage scope that couldn’t be read leaves the PreStage unknown rather than “None”, and a finding that rests on an ADE token or Apple Device Management read that failed is marked unverified, so Remove Stale Records leaves it alone. **Edit › Undo Clear** brings back a list and its results after Clear.
+A device that Apple or the MDM couldn’t read shows “Couldn’t load” with the reason in its tooltip and in the inspector, never an empty answer. When a lookup ends with such devices, the status bar says how many, the filter **Couldn’t be read** finds them, and **Look Up Failed Again** reads only those devices, so the others don’t spend Apple’s per-minute limit again. A PreStage scope that couldn’t be read leaves the PreStage unknown rather than “None”, and a finding that rests on an ADE token or Apple Device Management read that failed is marked unverified, so Remove Stale Records leaves it alone. With All Connections, a device found on one connection while another couldn’t be read is marked unverified too (“Couldn’t read …”), counted with the devices that couldn’t be read, and read again by Look Up Failed Again. **Edit › Undo Clear** brings back a list and its results after Clear.
 
 ## Reading in bulk
 

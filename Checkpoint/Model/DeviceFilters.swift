@@ -322,9 +322,7 @@ nonisolated struct DeviceFilters: Equatable {
                 guard let abm = report.abm.value, report.mdm.value != nil else { return false }
                 return abm.isReleased || (abm.mdmServerID == nil && !abm.assignmentUnknown)
             case .readFailed:
-                if case .failed = report.abm { return true }
-                if case .failed = report.mdm { return true }
-                return false
+                return report.readFailed
             case .multipleMDMRecords:
                 return !report.otherRecords.isEmpty
             case .assignedElsewhere:

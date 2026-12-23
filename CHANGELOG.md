@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Switching Demo Mode while devices are being read or an action runs no longer quits the app; Checkpoint asks you to wait until it has finished.
+- With All Connections, a device found on one connection while another couldn’t be read is no longer reported as a mismatch or as consistent. Its finding says which connection couldn’t be read, it counts among the devices that couldn’t be read, and Look Up Failed Again reads it again. With one connection, a failed read shows as such instead of Apple’s built-in device management record.
 
 ## 2.14.1 — 2026-12-18
 

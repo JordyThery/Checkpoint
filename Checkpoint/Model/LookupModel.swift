@@ -101,6 +101,18 @@ struct DeviceReport: Identifiable, Sendable {
     /// See `MDMVerdict`. Nil for a single-connection lookup, a device with no
     /// records, or one in no configured Apple organization.
     var mdmVerdict: MDMVerdict?
+    /// Connections whose read failed for this device while another one had
+    /// a record (a lookup across several connections): the row's records may
+    /// be incomplete, so its finding is unverified and Look Up Failed Again
+    /// reads it.
+    var unreadConnections: [String] = []
+
+    /// Apple or an MDM couldn't read the device (a stopped read included).
+    var readFailed: Bool {
+        if case .failed = abm { return true }
+        if case .failed = mdm { return true }
+        return !unreadConnections.isEmpty
+    }
 
     /// Every record the lookup found, primary first.
     var allRecords: [ManagedDeviceInfo] {
@@ -1385,7 +1397,7 @@ final class LookupModel {
         lookupConnectionIDs = mdmConnectionsInScope.map(\.id)
         lookupOrgIDs = abmOrgsInScope.map(\.id)
         let context = await makeContext(serials: serials)
-        typealias RowResult = (String, FetchState<ABMInfo>, FetchState<ManagedDeviceInfo>, [ManagedDeviceInfo], MDMVerdict?)
+        typealias RowResult = (String, FetchState<ABMInfo>, FetchState<ManagedDeviceInfo>, [ManagedDeviceInfo], MDMVerdict?, [String])
         await withTaskGroup(of: RowResult.self) { group in
             var pending = serials.makeIterator()
             func addNext() {
@@ -1394,16 +1406,17 @@ final class LookupModel {
                     let abmState = await Self.fetchABM(context: context, serial: serial)
                     let mdmStates = Self.fetchMDMStates(context: context, serial: serial)
                     let resolved = Self.resolveRecords(serial: serial, abm: abmState, states: mdmStates, context: context)
-                    return (serial, abmState, resolved.mdm, resolved.others, resolved.verdict)
+                    return (serial, abmState, resolved.mdm, resolved.others, resolved.verdict, resolved.unread)
                 }
             }
             for _ in 0..<Self.maximumConcurrentLookups { addNext() }
-            for await (serial, abmState, mdmState, others, verdict) in group {
+            for await (serial, abmState, mdmState, others, verdict, unread) in group {
                 if let index = reports.firstIndex(where: { $0.serial == serial }) {
                     reports[index].abm = abmState
                     reports[index].mdm = mdmState
                     reports[index].otherRecords = others
                     reports[index].mdmVerdict = verdict
+                    reports[index].unreadConnections = unread
                 }
                 completedLookups += 1
                 addNext()
@@ -1414,11 +1427,7 @@ final class LookupModel {
 
     /// The rows Apple or the MDM couldn't read (a stopped read included).
     var failedSerials: [String] {
-        reports.filter { report in
-            if case .failed = report.abm { return true }
-            if case .failed = report.mdm { return true }
-            return false
-        }.map(\.serial)
+        reports.filter(\.readFailed).map(\.serial)
     }
 
     /// Says how many rows couldn't be read, so a long list doesn't hide them.
@@ -1481,6 +1490,7 @@ final class LookupModel {
             reports[index].mdm = resolved.mdm
             reports[index].otherRecords = resolved.others
             reports[index].mdmVerdict = resolved.verdict
+            reports[index].unreadConnections = resolved.unread
             if countsProgress { completedLookups += 1 }
         }
     }
@@ -4001,15 +4011,18 @@ final class LookupModel {
         abm: FetchState<ABMInfo>,
         states: [(connectionID: UUID, state: FetchState<ManagedDeviceInfo>)],
         context: LookupContext
-    ) -> (mdm: FetchState<ManagedDeviceInfo>, others: [ManagedDeviceInfo], verdict: MDMVerdict?) {
+    ) -> (mdm: FetchState<ManagedDeviceInfo>, others: [ManagedDeviceInfo], verdict: MDMVerdict?, unread: [String]) {
         let records = states.compactMap(\.state.value)
         guard !records.isEmpty else {
             // No record anywhere. A failure outranks not-found, because "no
             // record" must not be claimed while a connection went unread.
-            for (_, state) in states { if case .failed = state { return (state, [], nil) } }
-            for (_, state) in states { if case .notFound = state { return (state, [], nil) } }
-            return (states.first?.state ?? .notConfigured, [], nil)
+            for (_, state) in states { if case .failed = state { return (state, [], nil, []) } }
+            for (_, state) in states { if case .notFound = state { return (state, [], nil, []) } }
+            return (states.first?.state ?? .notConfigured, [], nil, [])
         }
+        // The connections whose read failed for this device: a record there
+        // may exist, so what the others hold is no complete answer.
+        let failed = states.filter { if case .failed = $0.state { return true } else { return false } }
         guard context.readsAllConnections else {
             // One connection in scope: its record stays the row's record, and
             // Apple's built-in management fills in only where the connection
@@ -4017,8 +4030,11 @@ final class LookupModel {
             // a connection choice would misreport a managed device as
             // recordless. No verdicts here; findings are the combined
             // lookup's job.
+            // A failed read of the connection itself is shown as the failure,
+            // never answered by Apple's record in its place.
+            if let failure = failed.first { return (failure.state, [], nil, []) }
             let primary = records.first { !$0.managedByApple } ?? records[0]
-            return (.found(primary), [], nil)
+            return (.found(primary), [], nil, [])
         }
 
         let name = { (id: UUID?) in id.flatMap { context.connectionNames[$0] } ?? "another connection" }
@@ -4034,18 +4050,27 @@ final class LookupModel {
             }?.connectionID
 
         let resolved = resolve(records, abm: abm.value, expectedID: expectedID, name: name)
+        let unread = failed.map { name($0.connectionID) }
         return (.found(resolved.primary), resolved.others,
-                settled(resolved.verdict, unreadEvidence: context.unreadEvidence))
+                settled(resolved.verdict, unreadEvidence: context.unreadEvidence, unreadRecords: unread), unread)
     }
 
     /// A mismatch or stale finding rests on the ADE tokens and Apple's
     /// built-in management. When one of those couldn't be read, it is
     /// unverified instead, so Remove Stale Records never acts on it.
-    nonisolated static func settled(_ verdict: MDMVerdict?, unreadEvidence: [String]) -> MDMVerdict? {
-        guard !unreadEvidence.isEmpty else { return verdict }
+    ///
+    /// `unreadRecords` names the connections whose read of the device itself
+    /// failed: a record there may exist, so "consistent" is unverified too.
+    nonisolated static func settled(_ verdict: MDMVerdict?, unreadEvidence: [String],
+                                    unreadRecords: [String] = []) -> MDMVerdict? {
+        let unread = unreadRecords + unreadEvidence.filter { !unreadRecords.contains($0) }
+        guard !unread.isEmpty else { return verdict }
+        let reason = MDMVerdict.unverified("Couldn’t read \(unread.formatted(.list(type: .and))), so this can’t be settled")
         switch verdict {
         case .assignedElsewhere, .staleElsewhere:
-            return .unverified("Couldn’t read \(unreadEvidence.formatted(.list(type: .and))), so this can’t be settled")
+            return reason
+        case .consistent where !unreadRecords.isEmpty:
+            return reason
         default:
             return verdict
         }
