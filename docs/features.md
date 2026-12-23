@@ -57,7 +57,7 @@ A device belongs to one organization at a time, so there is no ambiguity to reso
 
 Searching several organizations doesn’t mean reading them. Below the bulk threshold Checkpoint asks each organization for all the lookup’s devices at once, fifty serial numbers to a request. An organization that doesn’t hold a device costs one request per fifty serials, plus one check when some aren’t found, and the one that does costs two more requests (its assignment and its AppleCare coverage). A handful of serials across two organizations is a second’s work.
 
-At 15 devices or more each organization is read in full instead, as a single-organization lookup does. Apple’s quota is per organization, so those reads run at the same time and the wait is the slowest organization rather than the sum. Snapshots are then cached per organization for the session, and a lookup about to spend that minute asks first.
+At 15 devices or more each organization is read in full instead, as a single-organization lookup does. Apple’s quota is per organization, so those reads run at the same time and the wait is the slowest organization rather than the sum. Snapshots are then cached per organization for the session, and a lookup about to spend that minute asks first. Later lookups of 15 devices or more reuse the snapshot; a smaller lookup reuses it for 5 minutes and then asks Apple for its devices again. When rows come from a snapshot, the status bar says when it was read (“Apple read at 9:02”).
 
 After an Apple action, only the changed devices are read again, in the organization they belong to; their AppleCare coverage loads when you select one. The action ends as soon as Apple has done its part, and the rows are read again in the background, with the progress in the status bar.
 

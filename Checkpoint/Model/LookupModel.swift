@@ -706,6 +706,28 @@ final class LookupModel {
     /// Nil before the first lookup.
     private var lookupConnectionIDs: [UUID]?
     private var lookupOrgIDs: [UUID]?
+    /// The organizations whose rows the last lookup took from a whole-
+    /// organization read, with when that read was made.
+    private(set) var snapshotReads: [(name: String, date: Date)] = []
+
+    /// A lookup below `snapshotThreshold` reads its devices from Apple
+    /// rather than from an organization read longer ago than this: a few
+    /// devices cost a few requests, and an assignment changed in Apple
+    /// Business since then would otherwise be shown as it was.
+    static let snapshotReuseAge: TimeInterval = 5 * 60
+
+    /// For the status bar: when the Apple side of the rows was read, if it
+    /// comes from an earlier whole-organization read, e.g. "Apple read at
+    /// 9:02". The oldest when several organizations were read.
+    var snapshotReadSummary: (text: String, help: String)? {
+        guard let oldest = snapshotReads.map(\.date).min() else { return nil }
+        let sameDay = Calendar.current.isDate(oldest, inSameDayAs: appleNow)
+        let time = oldest.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        let names = snapshotReads.map(\.name).formatted(.list(type: .and))
+        return ("Apple read at \(time)",
+                "Apple’s side of these devices comes from reading \(names) at \(time). Lookups of fewer than \(Self.snapshotThreshold) devices ask Apple again once that read is more than \(Int(Self.snapshotReuseAge / 60)) minutes old.")
+    }
+
     /// Each connection's target from the last lookup, which the refresh
     /// after an action reuses rather than re-reading the server's lists.
     private var lookupTargets: [UUID: MDMTargetContext] = [:]
@@ -1396,7 +1418,11 @@ final class LookupModel {
         // read, even when the toolbar's choice has changed since.
         lookupConnectionIDs = mdmConnectionsInScope.map(\.id)
         lookupOrgIDs = abmOrgsInScope.map(\.id)
+        snapshotReads = []
         let context = await makeContext(serials: serials)
+        // When the Apple side comes from an organization read earlier, the
+        // status bar says when (`snapshotReadSummary`).
+        snapshotReads = context.abmOrgs.compactMap { org in org.snapshot.map { (org.name, $0.capturedAt) } }
         typealias RowResult = (String, FetchState<ABMInfo>, FetchState<ManagedDeviceInfo>, [ManagedDeviceInfo], MDMVerdict?, [String])
         await withTaskGroup(of: RowResult.self) { group in
             var pending = serials.makeIterator()
@@ -3419,7 +3445,8 @@ final class LookupModel {
         var context = LookupContext()
         context.skipsCoverage = refreshing
         // One entry per organization being read. A snapshot already in hand
-        // answers instantly, so it is used whatever the size of the lookup.
+        // answers instantly, so a bulk lookup and a refresh use it whatever
+        // its age; a smaller lookup only while it is recent (`snapshotReuseAge`).
         // Reading one is worth it when asking per device would be slower, or
         // when several organizations are in play, where asking per device
         // would mean asking each of them in turn.
@@ -3440,6 +3467,15 @@ final class LookupModel {
         let pairs = orgsToRead.compactMap { org in
             makeABMClient(for: org).map { (org: org, client: $0) }
         }
+        // A small lookup asks Apple rather than trust an older read; a bulk
+        // lookup and a refresh keep using it (a refresh after an Apple write
+        // has none: the write discards it).
+        let now = appleNow
+        let usableSnapshot = { (org: ABMConfig) -> ABMSnapshot? in
+            guard let snapshot = self.cachedSnapshot(for: org) else { return nil }
+            if !readInBulk, !refreshing, now.timeIntervalSince(snapshot.capturedAt) > Self.snapshotReuseAge { return nil }
+            return snapshot
+        }
         let needSnapshots = readInBulk
             ? pairs.filter { cachedSnapshot(for: $0.org) == nil }
             : []
@@ -3448,7 +3484,7 @@ final class LookupModel {
         // the organizations without one need asking. Those are read together
         // rather than one after another.
         let needServices = pairs.filter { pair in
-            (cachedSnapshot(for: pair.org) ?? fresh[pair.org.id]) == nil
+            (usableSnapshot(pair.org) ?? fresh[pair.org.id]) == nil
         }
         let servers = await withTaskGroup(of: (UUID, [MDMServer]?).self) { group in
             for pair in needServices {
@@ -3476,7 +3512,7 @@ final class LookupModel {
         for pair in pairs {
             let org = pair.org
             var entry = ABMOrgContext(id: org.id, name: org.displayName, kind: org.kind, client: pair.client)
-            entry.snapshot = cachedSnapshot(for: org) ?? fresh[org.id]
+            entry.snapshot = usableSnapshot(org) ?? fresh[org.id]
             entry.snapshotFailed = readInBulk && entry.snapshot == nil
             if entry.snapshot == nil, let result = filtered[org.id] {
                 switch result {

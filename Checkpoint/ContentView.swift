@@ -410,6 +410,11 @@ struct ContentView: View {
                     }
                 }
                 Spacer()
+                if !model.reports.isEmpty, let read = model.snapshotReadSummary {
+                    Text(read.text)
+                        .monospacedDigit()
+                        .help(read.help)
+                }
                 if !model.reports.isEmpty {
                     Text("\(visibleReports.count) of \(model.reports.count) device\(model.reports.count == 1 ? "" : "s")")
                         .monospacedDigit()

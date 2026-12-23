@@ -6,6 +6,7 @@
 - With All Connections, a device found on one connection while another couldn’t be read is no longer reported as a mismatch or as consistent. Its finding says which connection couldn’t be read, it counts among the devices that couldn’t be read, and Look Up Failed Again reads it again. With one connection, a failed read shows as such instead of Apple’s built-in device management record.
 - Look Up Failed Again, and the refresh after an action, no longer report a device whose Apple organization couldn’t be read as not being in any Apple organization.
 - With All Connections, a device moved from Jamf Pro to Jamf School, Intune or another service is no longer reported as assigned to the Jamf Pro connection it left.
+- A lookup of fewer than 15 devices asks Apple again when the organization was last read more than 5 minutes earlier, so a recent reassignment shows. When results come from an earlier read of the whole organization, the status bar says when it was read.
 
 ## 2.14.1 — 2026-12-18
 

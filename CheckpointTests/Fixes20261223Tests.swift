@@ -205,3 +205,52 @@ struct ExpectedConnectionTests {
         #expect(expected(assigned: nil, proTokens: ["AAAA1111"]) == Self.proA)
     }
 }
+
+// MARK: - M4: an older organization read and a small lookup
+
+@MainActor
+@Suite("A small lookup after an organization read")
+struct SnapshotAgeTests {
+
+    /// A fake Apple holding `AAA111`, read whole or with the serial filter.
+    static func server() -> MockServer {
+        appleServer { request in
+            switch request.path {
+            case "/v1/mdmServers":
+                return .json(200, #"{"data":[]}"#)
+            case "/v1/orgDevices":
+                let item = #"{"type":"orgDevices","id":"AAA111","attributes":\#(AppleFixtures.device("AAA111"))}"#
+                if let filter = request.queryValue("filter[serialNumber]") {
+                    return .json(200, filter.contains("AAA111") ? #"{"data":[\#(item)]}"# : #"{"data":[]}"#)
+                }
+                return .json(200, #"{"data":[\#(item)]}"#)
+            case let path where path.hasSuffix("/relationships/assignedServer"):
+                return .json(200, #"{"data":null}"#)
+            default:
+                return nil
+            }
+        }
+    }
+
+    @Test("A recent read answers a small lookup and the status bar says when; an older one is asked again")
+    func smallLookupAsksAgain() async throws {
+        let server = Self.server()
+        let harness = AppleHarness(server)
+        harness.model.abmScope = .organization(SavedData.businessID)
+        let bulk = ["AAA111"] + (1..<LookupModel.snapshotThreshold).map { String(format: "ZZZ%03d", $0) }
+        await harness.model.lookUp(serialsText: bulk.joined(separator: " "))
+        #expect(harness.model.snapshotReadSummary?.text.hasPrefix("Apple read at ") == true)
+        let filtered = { server.requests.filter { $0.queryValue("filter[serialNumber]") != nil }.count }
+        #expect(filtered() == 0)
+
+        await harness.model.lookUp(serialsText: "AAA111")
+        #expect(filtered() == 0, "a read a moment ago answers")
+        #expect(harness.model.snapshotReadSummary != nil)
+
+        harness.time.advance(LookupModel.snapshotReuseAge + 60)
+        await harness.model.lookUp(serialsText: "AAA111")
+        #expect(filtered() == 1, "an older read is no answer for a small lookup")
+        #expect(harness.model.snapshotReadSummary == nil)
+        #expect(harness.model.reports.first?.abm.value != nil)
+    }
+}
