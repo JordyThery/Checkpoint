@@ -1464,11 +1464,15 @@ final class LookupModel {
         // The organizations those devices were found in. A refresh after an
         // action need not search the others: nothing happened to them, and
         // each read spends that organization's per-minute limit.
-        let affected = Set(serials.compactMap { serial in
-            reports.first { $0.serial == serial }?.abm.value?.orgID
-        })
-        let orgs = affected.isEmpty
-            ? lookupOrgIDs.map { ids in abmOrgs.filter { ids.contains($0.id) } }
+        let refreshed = serials.compactMap { serial in reports.first { $0.serial == serial } }
+        let affected = Set(refreshed.compactMap { $0.abm.value?.orgID })
+        // A row without an organization (not found, or Apple's read failed)
+        // is asked of every organization the lookup read: asked only of
+        // another row's, it would come back "not in an Apple organization".
+        let needsLookupOrgs = affected.isEmpty || refreshed.contains { $0.abm.value == nil }
+        let lookupOrgs = lookupOrgIDs ?? abmOrgsInScope.map(\.id)
+        let orgs = needsLookupOrgs
+            ? abmOrgs.filter { lookupOrgs.contains($0.id) || affected.contains($0.id) }
             : abmOrgs.filter { affected.contains($0.id) }
         let connections = lookupConnectionIDs.map { ids in mdmConnections.filter { ids.contains($0.id) } }
         let context = await makeContext(

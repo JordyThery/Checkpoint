@@ -124,3 +124,46 @@ struct UnreadConnectionTests {
         #expect(LookupModel.settled(.consistent, unreadEvidence: ["Pro A"]) == .consistent, "ADE evidence alone leaves it")
     }
 }
+
+// MARK: - M5: a refresh reads a row without an organization in every organization
+
+@MainActor
+@Suite("Refreshing rows Apple couldn't read")
+struct RefreshUnreadAppleRowsTests {
+
+    @Test("A row whose Apple read failed is read in every organization of the lookup, not only another row's")
+    func failedRowReadEverywhere() async throws {
+        let schoolDown = Locked(true)
+        let server = appleServer { request in
+            let school = request.url.host() == "api-school.apple.com"
+            if school, schoolDown.value { return AppleFixtures.error(403, title: "Forbidden") }
+            let held = school ? "BBB222" : "AAA111"
+            switch request.path {
+            case "/v1/mdmServers":
+                return .json(200, #"{"data":[]}"#)
+            case "/v1/orgDevices":
+                guard let filter = request.queryValue("filter[serialNumber]") else { return nil }
+                let items = filter.split(separator: ",").map(String.init).filter { $0 == held }
+                    .map { #"{"type":"orgDevices","id":"\#($0)","attributes":\#(AppleFixtures.device($0))}"# }
+                return .json(200, #"{"data":[\#(items.joined(separator: ","))]}"#)
+            case let path where path.hasSuffix("/relationships/assignedServer"):
+                return .json(200, #"{"data":null}"#)
+            default:
+                return nil
+            }
+        }
+        let harness = AppleHarness(server)
+        harness.model.abmScope = .allOrganizations
+        await harness.model.lookUp(serialsText: "AAA111 BBB222")
+        let failed = harness.model.reports.first { $0.serial == "BBB222" }
+        guard case .failed? = failed?.abm else {
+            Issue.record("the School organization couldn't be read")
+            return
+        }
+
+        schoolDown.withLock { $0 = false }
+        await harness.model.refreshRows(["AAA111", "BBB222"], countsProgress: true)
+        #expect(harness.model.reports.first { $0.serial == "BBB222" }?.abm.value?.orgID == SavedData.schoolID)
+        #expect(harness.model.reports.first { $0.serial == "AAA111" }?.abm.value?.orgID == SavedData.businessID)
+    }
+}
