@@ -584,6 +584,23 @@ final class LookupModel {
     /// up: a command through Apple Business for those rows is refused until
     /// they are looked up again. Emptied by each lookup.
     @ObservationIgnored var editedConnections: Set<UUID> = []
+    /// How often each connection was edited this session (a rename not
+    /// counted): lets Undo Clear tell whether rows from before a Clear were
+    /// read from the connection as it is now (`clearedRows()`).
+    @ObservationIgnored private(set) var editCounts: [UUID: Int] = [:]
+
+    /// Rows removed by Clear, with what Undo Clear needs to put them back
+    /// safely: the connections' edit counts then, and the ones already edited.
+    struct ClearedRows {
+        let reports: [DeviceReport]
+        let editCounts: [UUID: Int]
+        let edited: Set<UUID>
+    }
+
+    /// The rows as they are now, for Undo Clear.
+    func clearedRows() -> ClearedRows {
+        ClearedRows(reports: reports, editCounts: editCounts, edited: editedConnections)
+    }
 
     /// What a demo connection's client uses instead of the Keychain and the
     /// network; nil for a saved connection, which never gets one.
@@ -821,6 +838,7 @@ final class LookupModel {
         appleDetailsMissing = appleDetailsMissing.filter { $0.connectionID != id }
         appleDetailsUnavailable = appleDetailsUnavailable.filter { $0.connectionID != id }
         editedConnections.insert(id)
+        editCounts[id, default: 0] += 1
         guard let jamf = jamfClients.removeValue(forKey: id)?.client else { return }
         pendingForget = Task { await jamf.forgetToken() }
     }
@@ -1171,6 +1189,17 @@ final class LookupModel {
     /// Puts back results that Clear removed (Edit › Undo Clear). Refused
     /// while a lookup or an action runs, which own the table then.
     @discardableResult
+    func restoreReports(_ saved: ClearedRows) -> Bool {
+        guard restoreReports(saved.reports) else { return false }
+        // A connection edited since (or before) the Clear keeps refusing
+        // actions on these rows until they are looked up again, even when a
+        // lookup in between forgot the edit.
+        let editedSince = Set(editCounts.keys.filter { editCounts[$0] != saved.editCounts[$0] })
+        editedConnections.formUnion(saved.edited.union(editedSince))
+        return true
+    }
+
+    @discardableResult
     func restoreReports(_ saved: [DeviceReport]) -> Bool {
         guard !isLoading, !isBusy, reports.isEmpty else { return false }
         reports = saved
@@ -1297,6 +1326,26 @@ final class LookupModel {
             throw ActionError(message: Self.editedConnectionMessage(connection.displayName))
         }
         return connection
+    }
+
+    /// The inspector's per-device MDM reads (compliance, declarations, local
+    /// administrators, Jamf School details) address the record by its ID,
+    /// which on a connection edited since the lookup may be another device's:
+    /// refused until the row is looked up again.
+    func refuseReadsAfterEdit(_ report: DeviceReport) throws {
+        guard let info = report.mdm.value, !info.managedByApple, let connection = connection(for: info),
+              editedConnections.contains(connection.id) else { return }
+        throw ActionError(message: Self.editedConnectionReadMessage(connection.displayName))
+    }
+
+    /// An Apple organization edited in place since the lookup: Assign,
+    /// Unassign, Release and migrations wait for a new lookup, as commands do.
+    nonisolated static func editedOrganizationActionMessage(_ name: String) -> String {
+        "“\(name)” has changed since the lookup. Look up again before acting on its devices."
+    }
+
+    nonisolated static func editedConnectionReadMessage(_ name: String) -> String {
+        "“\(name)” has changed since the lookup. Look up again to read its records."
     }
 
     /// A connection edited in place since the lookup (another server, other
@@ -1639,7 +1688,10 @@ final class LookupModel {
 
     /// Why the Apple actions are unavailable for this selection, or nil.
     func appleActionUnavailableReason(for reports: [DeviceReport]) -> String? {
-        guard appleActionOrg(for: reports) == nil else { return nil }
+        if let org = appleActionOrg(for: reports) {
+            // the rows may be another organization's than the one now saved
+            return editedConnections.contains(org.id) ? Self.editedOrganizationActionMessage(org.displayName) : nil
+        }
         let names = Set(reports.compactMap { $0.abm.value?.orgName }).sorted()
         switch names.count {
         case 0:
@@ -1992,6 +2044,7 @@ final class LookupModel {
     /// - Throws: a failed read, so the inspector says so; a missing privilege
     ///   (403) isn't one: the row is left out, as without the integration.
     func deviceCompliance(for report: DeviceReport) async throws -> JamfDeviceCompliance? {
+        try refuseReadsAfterEdit(report)
         guard capabilities(for: report).contains(.complianceOnDemand),
               let info = report.mdm.value,
               let server = connection(for: report),
@@ -2302,9 +2355,10 @@ final class LookupModel {
     /// The client for the organization a device was found in, falling back to
     /// the one in scope for a record from before organizations were recorded.
     private func clientForOrg(of info: ABMInfo) -> ABMClient? {
-        guard let id = info.orgID, let org = abmOrgs.first(where: { $0.id == id }) else {
-            return makeABMClient()
-        }
+        // Only a row without an organization falls back to the toolbar's: a
+        // device whose organization was removed since isn't asked of another.
+        guard let id = info.orgID else { return makeABMClient() }
+        guard let org = abmOrgs.first(where: { $0.id == id }) else { return nil }
         return makeABMClient(for: org)
     }
 
@@ -2316,6 +2370,7 @@ final class LookupModel {
     /// the table does not show.
     /// - Throws: a failed read, so the Passcode row says so instead of loading forever.
     func jamfSchoolDetails(for report: DeviceReport) async throws -> JamfSchoolDeviceDetails? {
+        try refuseReadsAfterEdit(report)
         guard let info = report.mdm.value, let school = makeJamfSchoolClient(for: report),
               let udid = info.udid, !udid.isEmpty else { return nil }
         return try await school.deviceDetails(udid: udid)
@@ -2327,6 +2382,7 @@ final class LookupModel {
     ///
     /// - Throws: a failed status read, so "Not reported" is never shown for it.
     func ddmStatus(for report: DeviceReport) async throws -> JamfDDMStatus? {
+        try refuseReadsAfterEdit(report)
         guard let info = report.mdm.value, let jamf = makeJamfClient(for: report),
               let managementID = info.managementID, !managementID.isEmpty else { return nil }
         guard let status = try await jamf.ddmStatus(managementID: managementID, kind: info.kind) else { return nil }
@@ -2390,6 +2446,7 @@ final class LookupModel {
     ///
     /// - Throws: any other failed read, so the inspector says it couldn't load.
     func localAdminAccounts(for report: DeviceReport) async throws -> [JamfLocalAdminAccount] {
+        try refuseReadsAfterEdit(report)
         guard let info = report.mdm.value, info.kind == .computer,
               let managementID = info.managementID, !managementID.isEmpty,
               let jamf = makeJamfClient(for: report) else { return [] }

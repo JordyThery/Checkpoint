@@ -1042,13 +1042,13 @@ struct ContentView: View {
     /// without another lookup.
     private func clear() {
         let savedText = serialsText
-        let savedReports = model.reports
+        let saved = model.clearedRows()
         serialsText = ""
         selection.removeAll()
         model.clearReports()
-        guard !savedText.isEmpty || !savedReports.isEmpty else { return }
+        guard !savedText.isEmpty || !saved.reports.isEmpty else { return }
         undoManager?.registerUndo(withTarget: model) { [self] model in
-            if model.restoreReports(savedReports) || savedReports.isEmpty {
+            if model.restoreReports(saved) || saved.reports.isEmpty {
                 serialsText = savedText
             }
         }

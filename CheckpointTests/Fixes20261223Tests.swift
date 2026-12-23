@@ -323,3 +323,84 @@ struct ImportTests {
         #expect(result.skippedLines == 2)
     }
 }
+
+// MARK: - L2: Undo Clear after a connection edit
+
+@MainActor
+@Suite("Undo Clear after a connection was edited")
+struct UndoClearAfterEditTests {
+
+    @Test("Rows put back after an edit take no action until looked up again, even after another lookup")
+    func editedSinceClear() {
+        let model = LookupModel(settings: Fixture().settings())
+        let report = Devices.mac(on: SavedData.proClientID)
+        model.reports = [report]
+        let saved = model.clearedRows()
+        model.clearReports()
+        model.forgetClients(for: SavedData.proClientID)   // the connection is edited
+        model.editedConnections = []                       // what a lookup of other serials does
+        #expect(model.restoreReports(saved))
+        #expect(model.editedConnections.contains(SavedData.proClientID))
+        #expect(model.mdmActionUnavailableReason(for: [report]) != nil)
+    }
+
+    @Test("Without an edit, the rows come back as they were")
+    func noEdit() {
+        let model = LookupModel(settings: Fixture().settings())
+        model.reports = [Devices.mac(on: SavedData.proClientID)]
+        let saved = model.clearedRows()
+        model.clearReports()
+        #expect(model.restoreReports(saved))
+        #expect(model.editedConnections.isEmpty)
+    }
+}
+
+// MARK: - L3: the inspector's reads after a connection edit
+
+@MainActor
+@Suite("Inspector reads after a connection was edited")
+struct InspectorReadsAfterEditTests {
+
+    @Test("Compliance, declarations and local administrators aren't read from the edited connection")
+    func refused() async throws {
+        let server = readServer { _ in .json(200, "{}") }
+        let fixture = Fixture()
+        fixture.secrets.setSecret("SECRET-client", for: "jamf.\(SavedData.proClientID.uuidString)")
+        let model = LookupModel(settings: fixture.settings(), session: server.session, underTest: .off)
+        let report = Devices.mac(on: SavedData.proClientID)
+        model.editedConnections.insert(SavedData.proClientID)
+        let name = try #require(model.mdmConnections.first { $0.id == SavedData.proClientID }).displayName
+        let expected = LookupModel.editedConnectionReadMessage(name)
+        #expect(await message { _ = try await model.deviceCompliance(for: report) } == expected)
+        #expect(await message { _ = try await model.ddmStatus(for: report) } == expected)
+        #expect(await message { _ = try await model.localAdminAccounts(for: report) } == expected)
+        #expect(calls(server).isEmpty, "nothing was asked of the server")
+    }
+}
+
+// MARK: - L4, L5: Apple organizations removed or edited since the lookup
+
+@MainActor
+@Suite("Apple organizations removed or edited since the lookup")
+struct AppleOrganizationChangedTests {
+
+    @Test("A device whose organization was removed isn't read from the toolbar's organization")
+    func removedOrganization() async throws {
+        let harness = AppleHarness(appleServer())
+        harness.model.abmScope = .organization(SavedData.businessID)
+        let removed = UUID(uuidString: "EEEEEEEE-0000-4000-8000-00000000D401")!
+        let report = try AppleHarness.device("AAA111", org: removed)
+        #expect(try await harness.model.appleCareCoverage(for: report) == nil)
+        #expect(harness.server.requests.isEmpty)
+    }
+
+    @Test("Assign and the other Apple actions wait for a new lookup after the organization was edited")
+    func editedOrganization() throws {
+        let harness = AppleHarness()
+        let report = try AppleHarness.device("AAA111", server: "S1")
+        #expect(harness.model.appleActionUnavailableReason(for: [report]) == nil)
+        harness.model.editedConnections.insert(SavedData.businessID)
+        #expect(harness.model.appleActionUnavailableReason(for: [report])
+                == LookupModel.editedOrganizationActionMessage("Apple Business Manager"))
+    }
+}
