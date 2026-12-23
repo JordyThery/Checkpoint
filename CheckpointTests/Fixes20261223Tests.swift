@@ -295,3 +295,31 @@ struct DuplicateRecordTests {
         #expect(row.otherRecords.count == 1)
     }
 }
+
+// MARK: - L1: imported files
+
+@MainActor
+@Suite("Importing a list of serial numbers")
+struct ImportTests {
+
+    @Test("A byte order mark doesn't cost the first serial")
+    func byteOrderMark() {
+        let text = "\u{FEFF}TESTSERIAL01\nTESTSERIAL02\n"
+        #expect(LookupModel.parseImportedFile(text).serials == ["TESTSERIAL01", "TESTSERIAL02"])
+        #expect(LookupModel.parseImportedFile(text).skippedLines == 0)
+    }
+
+    @Test("A tab-separated file reads its first column, a comma in a later column included")
+    func tabSeparated() {
+        let text = "Serial\tName\nTESTSERIAL01\tLab Mac\nTESTSERIAL02\tSmith, J.\n"
+        #expect(LookupModel.parseImportedFile(text).serials == ["TESTSERIAL01", "TESTSERIAL02"])
+    }
+
+    @Test("Lines with content and no serial are counted; a header and a repeated serial aren't")
+    func skippedLines() {
+        let text = "Serial,Name\nTESTSERIAL01,Mac\nnot a serial,x\n12,y\nTESTSERIAL01,again\n"
+        let result = LookupModel.parseImportedFile(text)
+        #expect(result.serials == ["TESTSERIAL01"])
+        #expect(result.skippedLines == 2)
+    }
+}

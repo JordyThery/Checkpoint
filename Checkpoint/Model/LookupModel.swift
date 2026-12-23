@@ -1530,21 +1530,38 @@ final class LookupModel {
     /// Extracts serial numbers from an imported text/CSV file: takes the first
     /// column of each line and keeps tokens that look like serial numbers.
     static func parseImportedList(_ text: String) -> [String] {
+        parseImportedFile(text).serials
+    }
+
+    /// As `parseImportedList`, and how many lines with content gave no
+    /// serial number. A first line without a digit is a header, not counted;
+    /// a serial listed twice isn't either. Columns are separated by a comma,
+    /// semicolon or tab, and a byte order mark (Excel's "CSV UTF-8") is
+    /// ignored.
+    static func parseImportedFile(_ text: String) -> (serials: [String], skippedLines: Int) {
         var seen = Set<String>()
         var serials: [String] = []
-        for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+        var skipped = 0
+        var isFirstLine = true
+        let body = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        for rawLine in body.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{FEFF}")))
             guard !line.isEmpty else { continue }
-            let separator: Character? = line.contains(",") ? "," : (line.contains(";") ? ";" : nil)
+            defer { isFirstLine = false }
+            // a tab first: a tab-separated line can hold a comma in a later column
+            let separator: Character? = ("\t,;" as String).first { line.contains($0) }
             let field = separator.map { String(line.split(separator: $0, omittingEmptySubsequences: false).first ?? "") } ?? line
             let token = field.trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'")).uppercased()
             guard token.count >= 6, token.count <= 20,
                   token.allSatisfy({ $0.isLetter || $0.isNumber }),
-                  token.contains(where: \.isNumber),
-                  seen.insert(token).inserted else { continue }
+                  token.contains(where: \.isNumber) else {
+                if !(isFirstLine && !token.contains(where: \.isNumber)) { skipped += 1 }
+                continue
+            }
+            guard seen.insert(token).inserted else { continue }
             serials.append(token)
         }
-        return serials
+        return (serials, skipped)
     }
 
     // MARK: Actions

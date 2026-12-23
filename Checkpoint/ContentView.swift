@@ -13,6 +13,9 @@ struct ContentView: View {
     @State private var selection = Set<DeviceReport.ID>()
     @State private var showingImporter = false
     @State private var importMessage: String?
+    /// Said in the status bar after the imported list's lookup, e.g.
+    /// "2 lines without a serial number were skipped."
+    @State private var importNote: String?
     @State private var filters = DeviceFilters()
     /// The toolbar search: serial number, device name or asset tag.
     @State private var searchText = ""
@@ -252,7 +255,7 @@ struct ContentView: View {
             } ?? "",
             isPresented: Binding(get: { pendingLookup != nil }, set: { if !$0 { pendingLookup = nil } })
         ) {
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) { importNote = nil }
             Button("Look Up") {
                 pendingLookup = nil
                 runLookup()
@@ -985,8 +988,17 @@ struct ContentView: View {
     private func runLookup() {
         selection.removeAll()
         let text = serialsText
+        let note = importNote
+        importNote = nil
         Task {
             await model.lookUp(serialsText: text)
+            if let note {
+                if let status = model.statusMessage {
+                    model.report("\(status.text) \(note)", failed: status.failed, incomplete: status.incomplete)
+                } else {
+                    model.report(note)
+                }
+            }
             // Moved once the rows exist, so the arrow keys walk the results
             // rather than the text that produced them. Clicking the field
             // hands focus straight back.
@@ -1075,10 +1087,17 @@ struct ContentView: View {
             importMessage = "Couldn’t read the file as text."
             return
         }
-        let serials = LookupModel.parseImportedList(contents)
+        importNote = nil
+        let imported = LookupModel.parseImportedFile(contents)
+        let serials = imported.serials
         guard !serials.isEmpty else {
-            importMessage = "No serial numbers were found in the file. Expected one serial per line, or a CSV with serials in the first column."
+            importMessage = "No serial numbers were found in the file. Expected one serial per line, or a CSV or tab-separated file with serials in the first column."
             return
+        }
+        if imported.skippedLines > 0 {
+            importNote = imported.skippedLines == 1
+                ? "1 line without a serial number was skipped."
+                : "\(imported.skippedLines) lines without a serial number were skipped."
         }
         serialsText = serials.joined(separator: "\n")
         lookUp()
