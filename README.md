@@ -66,7 +66,7 @@ Download the latest build from [Releases](../../releases), unzip, and move **Che
 
 ## Security
 
-Credentials are stored only on your Mac: secrets in the keychain, under the service `DeviceStatus.secrets`, and non-secret configuration in user defaults. The app is sandboxed, so both live in its own container. Nothing else is written to disk: lookups, Apple snapshots and the activity log are kept in memory for the session.
+Credentials are stored only on your Mac: secrets in the macOS Keychain, under the service `DeviceStatus.secrets`, and the rest of each connection in the app’s preferences, inside its sandbox container. Nothing else is written to disk: lookups, Apple snapshots and the activity log are kept in memory for the session.
 
 The app talks exclusively to the services you configure — Apple’s API endpoints, your Jamf servers or the Jamf Platform API gateway (`<region>.api.jamfcloud.com`), and Microsoft’s sign-in (`login.microsoftonline.com`) and Microsoft Graph — plus one daily request to GitHub asking whether a newer release exists, which sends nothing else and can be turned off in Settings › Updates. Download fetches a release from GitHub only when you choose it.
 
