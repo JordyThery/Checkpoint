@@ -3357,6 +3357,10 @@ final class LookupModel {
         /// pages rather than per device because Graph documents no $filter on
         /// serialNumber, so there is no per-serial query to make.
         var intuneFleet: [String: Graph.ManagedDevice] = [:]
+        /// Further records per serial (the same hardware enrolled again,
+        /// before Intune's cleanup removes the old one), beside the one that
+        /// synced last in `intuneFleet`.
+        var intuneOtherRecords: [String: [Graph.ManagedDevice]] = [:]
         /// Why the tenant couldn't be read; every row then shows it rather
         /// than "not found".
         var intuneFailure: String?
@@ -3378,10 +3382,14 @@ final class LookupModel {
         mutating func readIntuneFleet() async {
             guard let intuneClient else { return }
             do {
-                intuneFleet = try await intuneClient.intuneDevicesBySerial()
+                // the one that synced last first (JTKit 2.1.0)
+                let records = try await intuneClient.intuneDeviceRecordsBySerial()
+                intuneFleet = records.compactMapValues(\.first)
+                intuneOtherRecords = records.mapValues { Array($0.dropFirst()) }.filter { !$0.value.isEmpty }
                 intuneFailure = nil
             } catch {
                 intuneFleet = [:]
+                intuneOtherRecords = [:]
                 intuneFailure = describe(error)
             }
         }
@@ -3964,8 +3972,13 @@ final class LookupModel {
     nonisolated private static func fetchIntune(target: MDMTargetContext, serial: String) -> FetchState<ManagedDeviceInfo> {
         if let failure = target.intuneFailure { return .failed(failure) }
         guard let device = target.intuneFleet[serial.uppercased()] else { return .notFound }
+        return .found(intuneInfo(device, target: target))
+    }
+
+    /// One Intune record as Checkpoint shows it.
+    nonisolated private static func intuneInfo(_ device: Graph.ManagedDevice, target: MDMTargetContext) -> ManagedDeviceInfo {
         let kind = DeviceKind(device.kind)
-        return .found(ManagedDeviceInfo(
+        return ManagedDeviceInfo(
             recordID: device.id,
             connectionID: target.connectionID,
             kind: kind,
@@ -4008,7 +4021,7 @@ final class LookupModel {
             isManaged: device.isManaged,
             isSupervised: device.isSupervised,
             complianceSummary: device.complianceSummary
-        ))
+        )
     }
 
     /// Every connection in scope's record for one serial, in configured
@@ -4018,8 +4031,13 @@ final class LookupModel {
         context: LookupContext,
         serial: String
     ) -> [(connectionID: UUID, state: FetchState<ManagedDeviceInfo>)] {
-        var states = context.mdmTargets.map {
-            (connectionID: $0.connectionID, state: fetchMDM(target: $0, serial: serial))
+        // Each connection's record, then its further records with the
+        // serial, if any (JTKit 2.1.0).
+        var states = context.mdmTargets.flatMap { target in
+            [(connectionID: target.connectionID, state: fetchMDM(target: target, serial: serial))]
+                + fetchOtherRecords(target: target, serial: serial).map {
+                    (connectionID: target.connectionID, state: FetchState<ManagedDeviceInfo>.found($0))
+                }
         }
         // Apple's built-in management contributes a record like any other
         // source, in every scope. It has no MDM record to act on: its
@@ -4078,8 +4096,13 @@ final class LookupModel {
             // A failed read of the connection itself is shown as the failure,
             // never answered by Apple's record in its place.
             if let failure = failed.first { return (failure.state, [], nil, []) }
-            let primary = records.first { !$0.managedByApple } ?? records[0]
-            return (.found(primary), [], nil, [])
+            // Several records on the connection: the one heard from last is
+            // the row's, the others are listed beside it.
+            let own = records.filter { !$0.managedByApple }.sorted {
+                (recency($0) ?? .distantPast) > (recency($1) ?? .distantPast)
+            }
+            let primary = own.first ?? records[0]
+            return (.found(primary), own.filter { $0.key != primary.key }, nil, [])
         }
 
         let name = { (id: UUID?) in id.flatMap { context.connectionNames[$0] } ?? "another connection" }
@@ -4291,81 +4314,107 @@ final class LookupModel {
         // have answered.
         if let failure = target.proComputers.failures[upper] { return .failed(failure) }
         if let record = target.proComputers.records[upper] {
-            let prestageID = target.computerPrestageBySerial[serial]
-            let webURL = target.consoleBaseURL.flatMap { JamfWebLink.computer(id: record.id, base: $0) }
-            return .found(ManagedDeviceInfo(
-                recordID: record.id,
-                connectionID: target.connectionID,
-                kind: .computer,
-                udid: record.udid,
-                managementID: record.managementID,
-                name: record.name,
-                siteID: record.siteID,
-                siteName: record.siteName,
-                department: record.departmentID.flatMap { target.departmentNames[$0] },
-                building: record.buildingID.flatMap { target.buildingNames[$0] },
-                room: record.room,
-                assetTag: record.assetTag?.isEmpty == false ? record.assetTag : nil,
-                enrolledViaADE: record.enrolledViaADE,
-                enrollmentMethod: record.enrollmentMethod,
-                encryption: record.encryption,
-                osVersion: record.osVersion,
-                osBuild: record.osBuild,
-                lastEnrolledDate: record.lastEnrolledDate,
-                reportDate: record.reportDate,
-                lastContactTime: record.lastContactTime,
-                lastContact: record.lastContact,
-                mdmProfileExpiration: record.mdmProfileExpiration,
-                prestageID: prestageID,
-                prestageName: prestageID.map { target.computerPrestageNames[$0] ?? "PreStage \($0)" },
-                webURL: webURL,
-                isManaged: record.isManaged,
-                isSupervised: record.isSupervised,
-                awaitingConfiguration: record.awaitingConfiguration,
-                lockdownModeEnabled: record.lockdownModeEnabled,
-                prestageReadError: target.computerScopeError
-            ))
+            return .found(proComputerInfo(record, target: target, serial: serial))
         }
         if let failure = target.proMobileDevices.failures[upper] { return .failed(failure) }
         if let record = target.proMobileDevices.records[upper] {
-            let prestageID = target.mobilePrestageBySerial[serial]
-            let webURL = target.consoleBaseURL.flatMap { JamfWebLink.mobileDevice(id: record.id, base: $0) }
-            return .found(ManagedDeviceInfo(
-                recordID: record.id,
-                connectionID: target.connectionID,
-                kind: .mobileDevice,
-                udid: record.udid,
-                managementID: record.managementID,
-                name: record.name,
-                siteID: record.siteID,
-                siteName: record.siteID.flatMap { $0 == "-1" ? nil : target.siteNames[$0] ?? "Site \($0)" },
-                department: record.departmentID.flatMap { target.departmentNames[$0] },
-                building: record.buildingID.flatMap { target.buildingNames[$0] },
-                room: record.room,
-                assetTag: record.assetTag?.isEmpty == false ? record.assetTag : nil,
-                enrolledViaADE: record.enrolledViaADE,
-                enrollmentMethod: record.enrollmentMethod,
-                security: record.security,
-                osVersion: record.osVersion,
-                osBuild: record.osBuild,
-                lastEnrolledDate: record.lastEnrolledDate,
-                reportDate: record.lastInventoryDate,
-                lastContactTime: nil,
-                lastContact: record.lastContactTime,
-                mdmProfileExpiration: record.mdmProfileExpiration,
-                prestageID: prestageID,
-                prestageName: prestageID.map { target.mobilePrestageNames[$0] ?? "PreStage \($0)" },
-                webURL: webURL,
-                isManaged: record.isManaged,
-                isSupervised: record.isSupervised,
-                awaitingConfiguration: record.awaitingConfiguration,
-                lockdownModeEnabled: record.lockdownModeEnabled,
-                returnToServiceEnabled: record.returnToServiceEnabled,
-                lostModeEnabled: record.lostModeEnabled,
-                prestageReadError: target.mobileScopeError
-            ))
+            return .found(proMobileDeviceInfo(record, target: target, serial: serial))
         }
         return .notFound
+    }
+
+    /// Further records with the serial on the same connection, beside the
+    /// one `fetchMDM` returns: Jamf Pro's other records with the serial
+    /// (a replaced logic board) and Intune's older enrollments. Jamf School
+    /// keys its devices by UDID and reports one per serial.
+    nonisolated private static func fetchOtherRecords(target: MDMTargetContext, serial: String) -> [ManagedDeviceInfo] {
+        let upper = serial.uppercased()
+        if target.intuneClient != nil, target.intuneFailure == nil {
+            return (target.intuneOtherRecords[upper] ?? []).map { intuneInfo($0, target: target) }
+        }
+        guard target.proClient != nil else { return [] }
+        return (target.proComputers.otherRecords[upper] ?? []).map { proComputerInfo($0, target: target, serial: serial) }
+            + (target.proMobileDevices.otherRecords[upper] ?? []).map { proMobileDeviceInfo($0, target: target, serial: serial) }
+    }
+
+    /// One Jamf Pro computer record as Checkpoint shows it.
+    nonisolated private static func proComputerInfo(_ record: JamfComputerRecord, target: MDMTargetContext,
+                                                    serial: String) -> ManagedDeviceInfo {
+        let prestageID = target.computerPrestageBySerial[serial]
+        let webURL = target.consoleBaseURL.flatMap { JamfWebLink.computer(id: record.id, base: $0) }
+        return ManagedDeviceInfo(
+            recordID: record.id,
+            connectionID: target.connectionID,
+            kind: .computer,
+            udid: record.udid,
+            managementID: record.managementID,
+            name: record.name,
+            siteID: record.siteID,
+            siteName: record.siteName,
+            department: record.departmentID.flatMap { target.departmentNames[$0] },
+            building: record.buildingID.flatMap { target.buildingNames[$0] },
+            room: record.room,
+            assetTag: record.assetTag?.isEmpty == false ? record.assetTag : nil,
+            enrolledViaADE: record.enrolledViaADE,
+            enrollmentMethod: record.enrollmentMethod,
+            encryption: record.encryption,
+            osVersion: record.osVersion,
+            osBuild: record.osBuild,
+            lastEnrolledDate: record.lastEnrolledDate,
+            reportDate: record.reportDate,
+            lastContactTime: record.lastContactTime,
+            lastContact: record.lastContact,
+            mdmProfileExpiration: record.mdmProfileExpiration,
+            prestageID: prestageID,
+            prestageName: prestageID.map { target.computerPrestageNames[$0] ?? "PreStage \($0)" },
+            webURL: webURL,
+            isManaged: record.isManaged,
+            isSupervised: record.isSupervised,
+            awaitingConfiguration: record.awaitingConfiguration,
+            lockdownModeEnabled: record.lockdownModeEnabled,
+            prestageReadError: target.computerScopeError
+        )
+    }
+
+    /// One Jamf Pro mobile device record as Checkpoint shows it.
+    nonisolated private static func proMobileDeviceInfo(_ record: JamfMobileDeviceRecord, target: MDMTargetContext,
+                                                        serial: String) -> ManagedDeviceInfo {
+        let prestageID = target.mobilePrestageBySerial[serial]
+        let webURL = target.consoleBaseURL.flatMap { JamfWebLink.mobileDevice(id: record.id, base: $0) }
+        return ManagedDeviceInfo(
+            recordID: record.id,
+            connectionID: target.connectionID,
+            kind: .mobileDevice,
+            udid: record.udid,
+            managementID: record.managementID,
+            name: record.name,
+            siteID: record.siteID,
+            siteName: record.siteID.flatMap { $0 == "-1" ? nil : target.siteNames[$0] ?? "Site \($0)" },
+            department: record.departmentID.flatMap { target.departmentNames[$0] },
+            building: record.buildingID.flatMap { target.buildingNames[$0] },
+            room: record.room,
+            assetTag: record.assetTag?.isEmpty == false ? record.assetTag : nil,
+            enrolledViaADE: record.enrolledViaADE,
+            enrollmentMethod: record.enrollmentMethod,
+            security: record.security,
+            osVersion: record.osVersion,
+            osBuild: record.osBuild,
+            lastEnrolledDate: record.lastEnrolledDate,
+            reportDate: record.lastInventoryDate,
+            lastContactTime: nil,
+            lastContact: record.lastContactTime,
+            mdmProfileExpiration: record.mdmProfileExpiration,
+            prestageID: prestageID,
+            prestageName: prestageID.map { target.mobilePrestageNames[$0] ?? "PreStage \($0)" },
+            webURL: webURL,
+            isManaged: record.isManaged,
+            isSupervised: record.isSupervised,
+            awaitingConfiguration: record.awaitingConfiguration,
+            lockdownModeEnabled: record.lockdownModeEnabled,
+            returnToServiceEnabled: record.returnToServiceEnabled,
+            lostModeEnabled: record.lostModeEnabled,
+            prestageReadError: target.mobileScopeError
+        )
     }
 
 }

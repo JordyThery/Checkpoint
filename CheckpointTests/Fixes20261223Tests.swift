@@ -254,3 +254,44 @@ struct SnapshotAgeTests {
         #expect(harness.model.reports.first?.abm.value != nil)
     }
 }
+
+// MARK: - M6: one serial twice on one connection
+
+@MainActor
+@Suite("One serial with two records on one connection")
+struct DuplicateRecordTests {
+
+    @Test("Intune: the record that synced last is the row's, the older one is listed beside it")
+    func intune() async throws {
+        let old = #"{"id":"i-old","serialNumber":"TESTMAC0001","deviceName":"Lab Mac","operatingSystem":"macOS","lastSyncDateTime":"2026-09-01T08:00:00Z","managementAgent":"mdm"}"#
+        let harness = IntuneHarness(intuneServer { request in
+            request.method == "GET" ? .json(200, GraphDevices.page([old, GraphDevices.mac])) : nil
+        })
+        let state = await harness.lookUp("TESTMAC0001")
+        #expect(state?.value?.recordID == "i-mac")
+        let row = try #require(harness.model.reports.first)
+        #expect(row.otherRecords.map(\.recordID) == ["i-old"])
+        #expect(row.otherRecords.first?.connectionID == SavedData.intuneID)
+        #expect(DeviceFilters.Issue.multipleMDMRecords.matches(row))
+        #expect(row.mdmVerdict == nil, "no finding with one connection")
+    }
+
+    @Test("Jamf Pro: a second computer record with the serial is listed beside the first")
+    func jamfPro() async throws {
+        let server = readServer { request in
+            if request.path.hasSuffix("/computers-inventory") {
+                return .json(200, #"{"totalCount":2,"results":[{"id":"7","general":{"name":"Lab Mac","managementId":"M-7"},"hardware":{"serialNumber":"TESTMAC0001"}},{"id":"9","general":{"name":"Lab Mac","managementId":"M-9"},"hardware":{"serialNumber":"TESTMAC0001"}}]}"#)
+            }
+            if request.path.hasSuffix("/mobile-devices/detail") { return .json(200, #"{"totalCount":0,"results":[]}"#) }
+            return nil
+        }
+        let fixture = Fixture()
+        fixture.secrets.setSecret("SECRET-client", for: "jamf.\(SavedData.proClientID.uuidString)")
+        let model = LookupModel(settings: fixture.settings(), session: server.session, underTest: .off)
+        model.mdmScope = .connection(SavedData.proClientID)
+        await model.lookUp(serialsText: "TESTMAC0001")
+        let row = try #require(model.reports.first)
+        #expect(Set(row.allRecords.map(\.recordID)) == ["7", "9"])
+        #expect(row.otherRecords.count == 1)
+    }
+}

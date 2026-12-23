@@ -267,7 +267,7 @@ nonisolated struct DeviceFilters: Equatable {
             case .notADEEnrolled: "Not enrolled through ADE"
             case .unassignedWithRecord: "Has a record, unassigned in Apple"
             case .readFailed: "Couldn’t be read"
-            case .multipleMDMRecords: "Records on several connections"
+            case .multipleMDMRecords: "More than one MDM record"
             case .assignedElsewhere: "Record not on the assigned connection"
             case .staleMDMRecord: "Stale record elsewhere"
             }
@@ -612,7 +612,9 @@ nonisolated struct FilterOptions {
                 // Verdict-backed, so they exist only when connections were
                 // compared; offering them after a single-connection lookup
                 // would hide every device.
-                case .multipleMDMRecords, .assignedElsewhere, .staleMDMRecord: combinedLookup
+                case .assignedElsewhere, .staleMDMRecord: combinedLookup
+                // also one connection holding the serial twice (JTKit 2.1.0)
+                case .multipleMDMRecords: combinedLookup || reports.contains { !$0.otherRecords.isEmpty }
                 default: true
                 }
             }

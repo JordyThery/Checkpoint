@@ -112,7 +112,13 @@ struct DeviceDetailView: View {
         LookupModel.rotationPhrase(rotationTime)
     }
 
-
+    /// The heading of a record beside the working one: "Also on Jamf B",
+    /// or, for a further record on the working record's own connection
+    /// (the same serial twice), "Another Record on Jamf A".
+    private func otherRecordTitle(_ info: ManagedDeviceInfo) -> String {
+        let place = model.connection(for: info)?.displayName ?? "another connection"
+        return info.connectionID == report.mdm.value?.connectionID ? "Another Record on \(place)" : "Also on \(place)"
+    }
 
     /// One extra record's facts and its exit. Lean on purpose: the working
     /// record above carries the detail, and what matters here is where this
@@ -283,7 +289,7 @@ struct DeviceDetailView: View {
             // from the place it was discovered.
             // Identified by connection and record ID: record IDs repeat across connections.
             ForEach(report.otherRecords, id: \.key) { info in
-                Section("Also on \(model.connection(for: info)?.displayName ?? "another connection")") {
+                Section(otherRecordTitle(info)) {
                     otherRecordRows(info)
                 }
                 .disabled(actionsDimmed)

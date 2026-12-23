@@ -88,6 +88,9 @@ struct JamfMobileDeviceRecord: Sendable {
 struct JamfBatch<Record: Sendable>: Sendable {
     var records: [String: Record] = [:]
     var failures: [String: String] = [:]
+    /// Further records with the same serial on this server (JTKit 2.1.0),
+    /// e.g. a Mac whose logic board was replaced: shown beside the working one.
+    var otherRecords: [String: [Record]] = [:]
 }
 
 /// A managed local administrator account that Jamf Pro holds a password for.
@@ -628,7 +631,8 @@ actor JamfClient {
         do {
             let found = try await read(jamf())
             batch = JamfBatch(records: found.records.compactMapValues(map),
-                              failures: found.failures.mapValues { describe($0) })
+                              failures: found.failures.mapValues { describe($0) },
+                              otherRecords: found.otherRecords.mapValues { $0.compactMap(map) }.filter { !$0.value.isEmpty })
         } catch {
             // No sign-in at all (no secret, an unusable Environment ID): every
             // serial failed, so none reads as absent.
