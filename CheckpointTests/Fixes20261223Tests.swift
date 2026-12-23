@@ -167,3 +167,41 @@ struct RefreshUnreadAppleRowsTests {
         #expect(harness.model.reports.first { $0.serial == "AAA111" }?.abm.value?.orgID == SavedData.businessID)
     }
 }
+
+// MARK: - M3: the expected connection after a move to a service without a token ID
+
+@Suite("Expected connection")
+struct ExpectedConnectionTests {
+    static let proA = UUID(uuidString: "EEEEEEEE-0000-4000-8000-00000000D301")!
+    static let schoolS = UUID(uuidString: "EEEEEEEE-0000-4000-8000-00000000D302")!
+
+    func expected(assigned: String?, proTokens: Set<String>?, schoolHolds: Bool = true) -> UUID? {
+        LookupModel.expectedConnection(
+            serial: "TESTIPAD001",
+            assignedServerID: assigned,
+            connections: [Self.proA, Self.schoolS],
+            adeSerials: [Self.proA: ["TESTIPAD001"], Self.schoolS: schoolHolds ? ["TESTIPAD001"] : []],
+            serverUUIDs: proTokens.map { [Self.proA: $0] } ?? [:],
+            connectionByServerUUID: Dictionary(uniqueKeysWithValues: (proTokens ?? []).map { ($0, Self.proA) })
+        )
+    }
+
+    @Test("Apple's service matches a Jamf Pro token: that connection")
+    func tokenMatch() {
+        #expect(expected(assigned: "aaaa-1111", proTokens: ["AAAA1111"]) == Self.proA)
+    }
+
+    @Test("Assigned to a service no token carries: a Jamf Pro list that still holds the serial is passed over")
+    func movedAway() {
+        #expect(expected(assigned: "SCHOOL-SERVICE", proTokens: ["AAAA1111"]) == Self.schoolS)
+        #expect(expected(assigned: "SCHOOL-SERVICE", proTokens: ["AAAA1111"], schoolHolds: false) == nil,
+                "no connection is named rather than the wrong one")
+    }
+
+    @Test("Token identities unknown, or no assignment read: membership decides, as before")
+    func membershipFallback() {
+        #expect(expected(assigned: "SCHOOL-SERVICE", proTokens: nil) == Self.proA)
+        #expect(expected(assigned: "SCHOOL-SERVICE", proTokens: []) == Self.proA)
+        #expect(expected(assigned: nil, proTokens: ["AAAA1111"]) == Self.proA)
+    }
+}

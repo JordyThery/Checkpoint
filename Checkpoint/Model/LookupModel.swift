@@ -3386,6 +3386,10 @@ final class LookupModel {
         /// publishes the ID on its tokens; the other products do not. Apple's
         /// built-in service maps to its organization's ID, exactly.
         var connectionIDByServerUUID: [String: UUID] = [:]
+        /// Each Jamf Pro connection's token identities, where they were read.
+        /// A connection whose tokens don't carry Apple's assigned service is
+        /// known not to be the assigned one, whatever its membership says.
+        var serverUUIDsByConnection: [UUID: Set<String>] = [:]
         var connectionNames: [UUID: String] = [:]
         /// Devices enrolled in Apple's built-in device management, per
         /// Business organization that has the service. Read once per session;
@@ -3512,6 +3516,7 @@ final class LookupModel {
                 for uuid in uuids ?? [] {
                     context.connectionIDByServerUUID[uuid] = connection.id
                 }
+                if let uuids { context.serverUUIDsByConnection[connection.id] = uuids }
                 if serials == nil || uuids == nil { context.unreadEvidence.append(connection.displayName) }
             }
         }
@@ -4047,16 +4052,45 @@ final class LookupModel {
         // identity is current and exact where a token publishes it, so it is
         // consulted first; token membership can lag a reassignment, so it is
         // the fallback, walked in configured order to stay deterministic.
-        let expectedID = abm.value?.mdmServerID
-            .flatMap { context.connectionIDByServerUUID[normalizedServiceID($0)] }
-            ?? context.mdmTargets.first {
-                context.adeSerialsByConnection[$0.connectionID]?.contains(upper) == true
-            }?.connectionID
+        let expectedID = expectedConnection(
+            serial: upper,
+            assignedServerID: abm.value?.mdmServerID,
+            connections: context.mdmTargets.map(\.connectionID),
+            adeSerials: context.adeSerialsByConnection,
+            serverUUIDs: context.serverUUIDsByConnection,
+            connectionByServerUUID: context.connectionIDByServerUUID
+        )
 
         let resolved = resolve(records, abm: abm.value, expectedID: expectedID, name: name)
         let unread = failed.map { name($0.connectionID) }
         return (.found(resolved.primary), resolved.others,
                 settled(resolved.verdict, unreadEvidence: context.unreadEvidence, unreadRecords: unread), unread)
+    }
+
+    /// The connection Apple's assignment points at: the one whose token
+    /// carries the assigned service, else the first (in configured order)
+    /// whose ADE list holds the serial. A connection whose token identities
+    /// were read and don't include the assigned service is skipped in that
+    /// fallback: it is known not to be the assigned one, and its list can
+    /// still hold the serial after a move to another service (Jamf School,
+    /// Intune or one outside Checkpoint), which would read as a mismatch.
+    nonisolated static func expectedConnection(
+        serial upper: String,
+        assignedServerID: String?,
+        connections: [UUID],
+        adeSerials: [UUID: Set<String>],
+        serverUUIDs: [UUID: Set<String>],
+        connectionByServerUUID: [String: UUID]
+    ) -> UUID? {
+        let assigned = assignedServerID.map(normalizedServiceID)
+        if let assigned, let id = connectionByServerUUID[assigned] { return id }
+        return connections.first { id in
+            guard adeSerials[id]?.contains(upper) == true else { return false }
+            if let assigned, let tokens = serverUUIDs[id], !tokens.isEmpty, !tokens.contains(assigned) {
+                return false
+            }
+            return true
+        }
     }
 
     /// A mismatch or stale finding rests on the ADE tokens and Apple's
