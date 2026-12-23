@@ -457,7 +457,7 @@ struct ContentView: View {
             }
             Button("Open Settings…") { openSettings() }
                 .buttonStyle(.link)
-            Button("Try Demo Mode") { settings.demo.isOn = true }
+            Button("Try Demo Mode") { settings.demo.requestSwitch(to: true) }
                 .buttonStyle(.link)
                 .help(DemoMode.helpText)
             Spacer()
