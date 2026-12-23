@@ -62,7 +62,9 @@ An Intune tenant, showing compliance and a single sync time in place of Jamf’s
 
 ## Installation
 
-Download the latest build from [Releases](../../releases), unzip, and move **Checkpoint.app** to your Applications folder. The app is signed with a Developer ID and notarized by Apple. Once a day the app asks GitHub whether a newer version exists; turn this off with **Check for updates daily** in **Settings › Updates**, or check now with **Checkpoint › Check for Updates…**. Settings has three tabs: General, Connections and Updates.
+Download the latest build from [Releases](../../releases), unzip, and move **Checkpoint.app** to your Applications folder. The app is signed with a Developer ID and notarized by Apple.
+
+Once a day the app asks GitHub whether a newer version exists. Turn this off with **Check for updates daily** in **Settings › Updates**, or check now with **Checkpoint › Check for Updates…**.
 
 ## Security
 
