@@ -58,7 +58,7 @@ An Intune tenant, showing compliance and a single sync time in place of Jamf’s
 - macOS 15 or later
 - An Apple Business API account per organization, with the **Device Enrollment Manager** role or higher (API accounts carried over from Apple Business Manager or Apple Business Essentials have the custom role **Device API Manager**, whose permissions can be edited in Apple Business); Apple School Manager asks for no role
 - One of: a Jamf Pro server, connected by API client, username and password, or the Platform API gateway; a Jamf School instance, connected by Network ID and API key; or a Microsoft Intune tenant, connected by a Microsoft Entra ID app registration
-- Jamf Pro 11.30+ for the Last Contact attribute
+- Jamf Pro 11.30 or later for the Last Contact attribute, and 11.32 or later for Setup Assistant, Lockdown Mode and Return to Service state
 
 ## Installation
 
