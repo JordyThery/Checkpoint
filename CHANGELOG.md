@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Switching Demo Mode while devices are being read or an action runs no longer quits the app; Checkpoint asks you to wait until it has finished.
+
 ## 2.14.1 — 2026-12-18
 
 - When a Jamf Pro, Jamf School or Intune connection is changed to another server, devices looked up before the change take no action until you look them up again.

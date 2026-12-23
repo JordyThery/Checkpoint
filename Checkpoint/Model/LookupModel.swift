@@ -733,7 +733,15 @@ final class LookupModel {
         // — an MSP works per customer — and a combined read should never be
         // the surprise. JTKit's "All" is never saved, which guarantees it.
         settings.edits.onChange = { [weak self] id, onlyName in self?.forgetClients(for: id, keepingReads: onlyName) }
+        // Demo Mode empties the table: not while a lookup, a refresh or an
+        // action uses it. The switch waits, and the window says why and
+        // cancels it (`DemoSwitchRefusal`).
+        settings.demo.asksBeforeSwitching = { [weak self] in self?.isBusy ?? false }
     }
+
+    /// Why Demo Mode can't be switched now.
+    static let demoSwitchBusyTitle = "Demo Mode Can’t Be Switched Now"
+    static let demoSwitchBusyMessage = "Devices are being read or an action is running. Try again when it has finished."
 
     /// Drops the connection's client after it was edited (its secret
     /// included) or deleted. A Jamf Pro client still in use by a running
@@ -1462,10 +1470,13 @@ final class LookupModel {
             prestageScopeChanged: prestageScopeChanged
         )
         for serial in serials {
-            guard let index = reports.firstIndex(where: { $0.serial == serial }) else { continue }
+            guard reports.contains(where: { $0.serial == serial }) else { continue }
             let abmState = await Self.fetchABM(context: context, serial: serial)
             let states = Self.fetchMDMStates(context: context, serial: serial)
             let resolved = Self.resolveRecords(serial: serial, abm: abmState, states: states, context: context)
+            // Looked up after the read: the table may have changed meanwhile
+            // (emptied by Demo Mode), so an index from before it can be gone.
+            guard let index = reports.firstIndex(where: { $0.serial == serial }) else { continue }
             reports[index].abm = abmState
             reports[index].mdm = resolved.mdm
             reports[index].otherRecords = resolved.others

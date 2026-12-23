@@ -214,6 +214,7 @@ struct ContentView: View {
         // An inspector action's failure (2.14.1): shown by the window, so it
         // isn't lost when another device is selected while the action runs.
         .modifier(ActionFailureAlert(model: model))
+        .modifier(DemoSwitchRefusal(demo: settings.demo))
         // A scope naming a deleted organization would leave the popup blank,
         // and searching them all makes no sense once one is left.
         .onChange(of: settings.abmOrgs.map(\.id)) { model.reconcileABMScope() }
@@ -1415,6 +1416,24 @@ private struct ActionFailureAlert: ViewModifier {
             Button("OK", role: .cancel) {}
         } message: { failure in
             Text(failure.message)
+        }
+    }
+}
+
+/// A Demo Mode switch while the table is in use (`LookupModel.isBusy`) waits
+/// in `DemoMode.pendingSwitch`: this says why and cancels it. Switching
+/// empties the table, which a running lookup, refresh or action still writes to.
+private struct DemoSwitchRefusal: ViewModifier {
+    let demo: DemoMode
+
+    func body(content: Content) -> some View {
+        content.alert(
+            LookupModel.demoSwitchBusyTitle,
+            isPresented: Binding(get: { demo.pendingSwitch != nil }, set: { if !$0 { demo.cancelSwitch() } })
+        ) {
+            Button("OK", role: .cancel) { demo.cancelSwitch() }
+        } message: {
+            Text(LookupModel.demoSwitchBusyMessage)
         }
     }
 }
