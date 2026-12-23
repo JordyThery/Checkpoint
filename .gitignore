@@ -22,3 +22,11 @@ build/
 *.p8
 *.pem
 hig-review/
+
+# Keys, profiles, local results and screenshots: never committed
+*.p12
+*.mobileprovision
+.env
+*.xcresult
+*.profraw
+/*.png
