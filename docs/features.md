@@ -87,7 +87,7 @@ A device that Apple or the MDM couldn’t read shows “Couldn’t load” with 
 
 ## Reading in bulk
 
-At 15 devices or more the Apple organization is read in bulk instead, after you confirm it. Apple allows an organization only about 18 requests a minute, and each device still costs a request for its assignment, so asking per device doesn’t scale: a few hundred devices would otherwise take the best part of an hour. Reading the whole organization costs one request per thousand devices plus one per device management service — about twenty for a typical organization — and a 389-device group completes in a little over a minute.
+At 15 devices or more the Apple organization is read in bulk instead, after you confirm it. Apple allows an organization about 20 requests a minute (Checkpoint keeps to 18), and each device still costs a request for its assignment, so asking per device doesn’t scale: a few hundred devices would otherwise take the best part of an hour. Reading the whole organization costs one request per thousand devices plus one per device management service — about twenty for a typical organization — and a 389-device group completes in a little over a minute.
 
 **AppleCare coverage** is the one thing not available in bulk, because Apple serves it only per device. In a bulk lookup that column reads "Select to load" and fills in when you select the device. **Passcode state on Jamf School** works the same way, for the same reason: it appears only in that product’s per-device record, not in its device list.
 
@@ -175,7 +175,7 @@ Its devices appear in any scope — the service belongs to the Apple organizatio
 
 Apple Business keeps an audit log, and a device’s serial number is a valid subject to ask it about. The inspector’s **History** disclosure shows the device’s life in the organization — added, assigned, unassigned, released, erased, AppleCare changes — each with the date, the administrator who acted and Apple’s category for the event, with failures marked. Categories and event types Checkpoint doesn’t know yet still read as words. **Show Full History** opens the complete timeline and pages back as far as the log goes.
 
-The disclosure is collapsed and fetches only when opened: Apple allows an organization about 18 requests a minute, and selecting a device already spends two of them. The events come from Apple’s own log, so they cover every console and API actor, not just Checkpoint. Apple School Manager’s API has no audit endpoint, so the disclosure is absent there. The activity log masks administrator names in recorded responses, as it masks device owners.
+The disclosure is collapsed and fetches only when opened: Apple allows an organization about 20 requests a minute (Checkpoint keeps to 18), and selecting a device already spends two of them. The events come from Apple’s own log, so they cover every console and API actor, not just Checkpoint. Apple School Manager’s API has no audit endpoint, so the disclosure is absent there. The activity log masks administrator names in recorded responses, as it masks device owners.
 
 ## Hardware identifiers
 
