@@ -49,7 +49,7 @@ After sending, Checkpoint watches Apple’s status for up to 30 seconds and says
 
 **Order…** lists the Apple order numbers in your organization with the number of devices on each. Apple can’t search devices by order number, so Checkpoint reads the whole organization once and reuses it for the session. Before that first read it asks, as a large lookup does; the read takes about a minute per organization, and later uses are immediate.
 
-Both are also in the Lookup menu (Look Up Group…, Look Up Order… ⇧⌘O), beside Look Up (⌘↩), Clear List (⌘K) and Stop Waiting (⌥⌘.). Both fill the serial field. File › Import Serial Numbers… (⌘O) reads a text, CSV or tab-separated file, taking the serial number from the first column; the status bar says how many lines without a serial number were skipped. Checkpoint has one main window: every window would show the same results. When the devices picked mean reading an Apple organization in full (15 devices or more, and not read yet this session), the confirmation appears after you pick the group or order, since neither a group name nor an order number reveals that it covers several hundred devices.
+Both are also in the Lookup menu (Look Up Group…, Look Up Order… ⇧⌘O), beside Look Up (⌘↩), Clear List (⌘K) and Stop Waiting (⌥⌘.). Both fill the serial field. File › Import Serial Numbers… (⌘O) reads a text, CSV or tab-separated file, taking the serial number from the first column; the status bar says how many lines without a serial number were skipped. When the devices picked mean reading an Apple organization in full (15 devices or more, and not read yet this session), the confirmation appears after you pick the group or order, since neither a group name nor an order number reveals that it covers several hundred devices.
 
 ![The order picker listing Apple Business order numbers with the number of devices on each](screenshot-order.png)
 
@@ -99,7 +99,7 @@ At 15 devices or more the Apple organization is read in bulk instead, after you 
 
 **Jamf Pro is read fifty serials per request**, computers and mobile devices side by side, so a lookup of 600 devices costs about thirty requests rather than a thousand and takes seconds. Clear Passcode reads the escrowed unlock token for the devices it is sent to, when it is sent; a lookup never carries it. The refresh after an action reads the devices’ records again and reuses the server’s lists — PreStages, sites, departments and buildings — from the lookup, re-reading PreStage scope only after a PreStage change. The refresh reads the connections and organizations the lookup read, even when the toolbar has changed since. However many devices an action changed, only those devices are read again; the organization is never read in full without asking.
 
-Jamf School has no request quota and no pagination, and serves the whole instance in one request, so a lookup of any size costs one request there whatever its size.
+Jamf School has no request quota and no pagination, and serves the whole instance in one request, so a lookup of any size costs one request there.
 
 **Intune is read the same way**, for a different reason: Microsoft Graph documents which properties `$filter` accepts and the serial number isn’t among them, so there is no per-serial query to make. The tenant is read once per lookup, a thousand devices per page, and matched locally. Graph throttles per application, and a throttled request is retried after the delay Microsoft asks for, up to three times.
 
@@ -109,7 +109,7 @@ The search field in the toolbar finds devices whose serial number, name or asset
 
 ## The inspector
 
-Selecting a device shows its details and actions in the inspector on the right; several devices show the bulk actions. The inspector has its own button in the toolbar and **View › Show Inspector** (⌥⌘I): hiding it gives the table the whole window and keeps the selection, and showing it again brings back the same devices. With nothing selected it says to select a device. The outcome of the last action shows at the top of the inspector that started it, as long as the same devices are selected, and in the status bar.
+Checkpoint has one main window, since every window would show the same results. Selecting a device shows its details and actions in the inspector on the right; several devices show the bulk actions. The inspector has its own button in the toolbar and **View › Show Inspector** (⌥⌘I): hiding it gives the table the whole window and keeps the selection, and showing it again brings back the same devices. With nothing selected it says to select a device. The outcome of the last action shows at the top of the inspector that started it, as long as the same devices are selected, and in the status bar.
 
 ## The Device menu
 
