@@ -10,6 +10,8 @@
 - When Intune or Jamf Pro holds two records for one serial number, the one heard from last is shown and the other is listed in the inspector under “Another Record on …”, where it can be deleted. Previously whichever the server listed first was shown, and commands could go to an old record. The filter for such devices is now “More than one MDM record”.
 - Import Serial Numbers keeps the first serial number of a file saved as “CSV UTF-8” by Excel, reads tab-separated files, and says how many lines without a serial number were skipped.
 - After a connection or Apple organization is changed to another server or account, its devices looked up before the change are no longer read in the inspector, and Assign, Unassign, Release and migrations wait until you look them up again, also when the results were brought back with Undo Clear. A device whose Apple organization was removed is no longer read from another organization.
+- A command that reached Jamf Pro, Jamf School or Intune but got a server error, timed out or lost its connection is now reported as “may have been sent”, with advice to check the device before sending it again, instead of as failed.
+- A server address with a username or password in it is refused in Settings › Connections, and the activity log no longer shows that part of an address.
 
 ## 2.14.1 — 2026-12-18
 
