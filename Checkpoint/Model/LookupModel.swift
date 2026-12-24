@@ -48,6 +48,11 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
     /// named connections. A device enrolls in one MDM at a time, so those
     /// are stale.
     case staleElsewhere(stale: [String])
+    /// The working record's connection holds more than one record for the
+    /// device (a replaced logic board, an older enrollment), and no other
+    /// connection holds one. Those records are never stale cleanup
+    /// candidates: the inspector shows each under "Another Record on …".
+    case moreThanOneRecord(on: String)
     /// The device sits in an Apple organization unassigned to any device
     /// management service, or released from the organization, yet records
     /// exist.
@@ -69,6 +74,8 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
             "Assigned to \(expected); record on \(actual.formatted(.list(type: .and)))"
         case .staleElsewhere(let stale):
             "Stale record on \(stale.formatted(.list(type: .and)))"
+        case .moreThanOneRecord(let connection):
+            "\(connection) holds more than one record"
         case .unassignedWithRecords:
             "Unassigned in Apple, yet has an MDM record"
         case .waitingInSetup:
@@ -82,7 +89,7 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
     /// badge for what could not be settled.
     var isFinding: Bool {
         switch self {
-        case .assignedElsewhere, .staleElsewhere, .unassignedWithRecords, .waitingInSetup: true
+        case .assignedElsewhere, .staleElsewhere, .moreThanOneRecord, .unassignedWithRecords, .waitingInSetup: true
         case .consistent, .unverified: false
         }
     }
@@ -2561,8 +2568,13 @@ final class LookupModel {
         reports.flatMap { report -> [(String, ManagedDeviceInfo)] in
             guard case .staleElsewhere = report.mdmVerdict else { return [] }
             // A record in Apple's built-in management cannot be removed by
-            // API, so it is never a cleanup candidate.
-            return report.otherRecords.filter { !$0.managedByApple }.map { (report.serial, $0) }
+            // API, so it is never a cleanup candidate. Nor is a second record
+            // on the working record's own connection: it is removed one at a
+            // time from the inspector ("Another Record on …").
+            let working = report.mdm.value?.connectionID
+            return report.otherRecords
+                .filter { !$0.managedByApple && $0.connectionID != working }
+                .map { (report.serial, $0) }
         }
     }
 
@@ -4318,6 +4330,11 @@ final class LookupModel {
         name: (UUID?) -> String
     ) -> MDMVerdict? {
         let records = [primary] + others
+        // Records on the working record's own connection are a fact about
+        // that connection, never stale: the stale rule weighs only the
+        // records on other connections.
+        let elsewhere = others.filter { $0.connectionID != primary.connectionID }
+        let sameConnection = others.count - elsewhere.count
         // Outside every configured Apple organization: neutral, not a
         // finding. The Apple column and its filter already make it visible.
         guard let abm, !abm.isReleased else {
@@ -4339,13 +4356,15 @@ final class LookupModel {
                     actual: names(records)
                 )
             }
-            guard !others.isEmpty else { return .consistent }
-            if others.allSatisfy({ isStale($0, beside: primary) }) {
-                return .staleElsewhere(stale: names(others))
+            guard !elsewhere.isEmpty else {
+                return sameConnection > 0 ? .moreThanOneRecord(on: name(primary.connectionID)) : .consistent
+            }
+            if elsewhere.allSatisfy({ isStale($0, beside: primary) }) {
+                return .staleElsewhere(stale: names(elsewhere))
             }
             // A record over there was heard from more recently than the
             // assigned one: the device may genuinely live there.
-            if others.contains(where: { record in
+            if elsewhere.contains(where: { record in
                 record.isManaged != false
                     && (Self.recency(record) ?? .distantPast) > (Self.recency(primary) ?? .distantFuture)
             }) {
@@ -4360,11 +4379,19 @@ final class LookupModel {
         // so a sole one vouches for itself. Beside other records it is the
         // working one only if it is also the most recent, and they are stale
         // only on the evidence of activity or managed state.
-        let adeLive = live.filter { $0.enrolledViaADE == true }
+        // The working record's own connection counts once: its further
+        // records are a duplicate there, not a second service.
+        let adeLive = live.filter { record in
+            record.enrolledViaADE == true
+                && (record.key == primary.key || record.connectionID != primary.connectionID)
+        }
+        // Only the working record's connection holds records: whatever the
+        // assignment can confirm, the finding is its duplicate.
+        if elsewhere.isEmpty, sameConnection > 0 { return .moreThanOneRecord(on: name(primary.connectionID)) }
         if others.isEmpty, adeLive.count == 1 { return .consistent }
         if adeLive.count == 1, adeLive[0].key == primary.key,
-           others.allSatisfy({ isStale($0, beside: primary) }) {
-            return .staleElsewhere(stale: names(others))
+           !elsewhere.isEmpty, elsewhere.allSatisfy({ isStale($0, beside: primary) }) {
+            return .staleElsewhere(stale: names(elsewhere))
         }
         let service = abm.mdmServerName ?? "a device management service"
         if others.isEmpty {

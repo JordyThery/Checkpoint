@@ -278,6 +278,7 @@ func verdictCounts(_ reports: [DeviceReport]) -> String {
         case .consistent: kind = "consistent"
         case .assignedElsewhere: kind = "misplaced"
         case .staleElsewhere: kind = "stale elsewhere"
+        case .moreThanOneRecord: kind = "more than one record on one connection"
         case .unassignedWithRecords: kind = "unassigned with records"
         case .waitingInSetup: kind = "waiting in Setup Assistant"
         case .unverified: kind = "unverified"

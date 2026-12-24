@@ -93,19 +93,79 @@ struct FindingsEngineTests {
         #expect(unsettled.verdict?.isFinding == false)
     }
 
-    @Test("Two records on the assigned connection: the older one is what the finding names and the cleanup removes")
+    /// The row a lookup makes of `resolve`'s answer.
+    private func row(_ resolved: (primary: ManagedDeviceInfo, others: [ManagedDeviceInfo], verdict: MDMVerdict?)) -> DeviceReport {
+        var report = DeviceReport(serial: "TESTSERIAL01")
+        report.mdm = .found(resolved.primary)
+        report.otherRecords = resolved.others
+        report.mdmVerdict = resolved.verdict
+        return report
+    }
+
+    @Test("Two records on the assigned connection: no stale finding, nothing for Remove Stale Records, still More than one MDM record")
     func duplicateOnExpected() throws {
         let current = record("1", on: connectionA, daysAgo: 1)
         let duplicate = record("2", on: connectionA, daysAgo: 60)
         let resolved = LookupModel.resolve([duplicate, current], abm: try apple(), expectedID: connectionA, name: name)
         #expect(resolved.primary.key == current.key)
-        #expect(resolved.verdict == .staleElsewhere(stale: ["Jamf A"]))
-        var report = DeviceReport(serial: "TESTSERIAL01")
-        report.mdm = .found(resolved.primary)
-        report.otherRecords = resolved.others
-        report.mdmVerdict = resolved.verdict
+        #expect(resolved.others.map(\.key) == [duplicate.key], "the inspector still shows it")
+        #expect(resolved.verdict == .moreThanOneRecord(on: "Jamf A"))
+        #expect(resolved.verdict?.summary == "Jamf A holds more than one record")
+        #expect(resolved.verdict?.isFinding == true)
+        let report = row(resolved)
         let model = LookupModel(settings: Fixture().settings())
-        #expect(model.staleRecords(in: [report]).map(\.info.key) == [duplicate.key])
+        #expect(model.staleRecords(in: [report]).isEmpty)
+        #expect(DeviceFilters.Issue.multipleMDMRecords.matches(report))
+        #expect(!DeviceFilters.Issue.staleMDMRecord.matches(report))
+    }
+
+    @Test("Two records on one connection, assigned to a service no connection covers: the duplicate finding, never stale")
+    func duplicateWithoutExpected() throws {
+        let current = record("1", on: connectionA, daysAgo: 1, ade: true)
+        let duplicate = record("2", on: connectionA, daysAgo: 60, ade: true)
+        let resolved = LookupModel.resolve([duplicate, current], abm: try apple(), expectedID: nil, name: name)
+        #expect(resolved.primary.key == current.key)
+        #expect(resolved.verdict == .moreThanOneRecord(on: "Jamf A"))
+        let model = LookupModel(settings: Fixture().settings())
+        #expect(model.staleRecords(in: [row(resolved)]).isEmpty)
+    }
+
+    @Test("Both kinds: the stale finding names only the other connection, and Remove Stale Records leaves the same-connection record")
+    func duplicateAndStaleElsewhere() throws {
+        let current = record("1", on: connectionA, daysAgo: 1, ade: true)
+        let duplicate = record("2", on: connectionA, daysAgo: 60, ade: true)
+        let elsewhere = record("3", on: connectionB, daysAgo: 90)
+        for expected in [connectionA, nil] as [UUID?] {
+            let resolved = LookupModel.resolve([elsewhere, duplicate, current], abm: try apple(), expectedID: expected, name: name)
+            #expect(resolved.primary.key == current.key)
+            #expect(Set(resolved.others.map(\.key)) == [duplicate.key, elsewhere.key])
+            #expect(resolved.verdict == .staleElsewhere(stale: ["Jamf B"]))
+            let report = row(resolved)
+            let model = LookupModel(settings: Fixture().settings())
+            #expect(model.staleRecords(in: [report]).map(\.info.key) == [elsewhere.key])
+            #expect(DeviceFilters.Issue.multipleMDMRecords.matches(report))
+            #expect(DeviceFilters.Issue.staleMDMRecord.matches(report))
+        }
+    }
+
+    @Test("Both kinds, but the other connection's record is newer: unverified, as before")
+    func duplicateAndActiveElsewhere() throws {
+        let current = record("1", on: connectionA, daysAgo: 2)
+        let duplicate = record("2", on: connectionA, daysAgo: 60)
+        let newer = record("3", on: connectionB, daysAgo: 0.5)
+        let resolved = LookupModel.resolve([newer, duplicate, current], abm: try apple(), expectedID: connectionA, name: name)
+        #expect(resolved.verdict == .unverified("Records on Jamf A and elsewhere both look active"))
+    }
+
+    @Test("A stale-verdict row never offers a same-connection record to Remove Stale Records")
+    func staleRecordsSkipsSameConnection() {
+        var report = DeviceReport(serial: "TESTSERIAL01")
+        report.mdm = .found(ManagedDeviceInfo(recordID: "1", connectionID: connectionA, kind: .computer))
+        report.otherRecords = [ManagedDeviceInfo(recordID: "2", connectionID: connectionA, kind: .computer),
+                               ManagedDeviceInfo(recordID: "3", connectionID: connectionB, kind: .computer)]
+        report.mdmVerdict = .staleElsewhere(stale: ["Jamf A", "Jamf B"])
+        let model = LookupModel(settings: Fixture().settings())
+        #expect(model.staleRecords(in: [report]).map(\.info.recordID) == ["3"])
     }
 
     @Test("No record on the assigned connection is a mismatch")
