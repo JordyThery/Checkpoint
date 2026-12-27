@@ -199,3 +199,108 @@ struct ImportSeparatorTests {
         #expect(LookupModel.parseImportedList("TESTSER004") == ["TESTSER004"])
     }
 }
+
+// MARK: - Removing the other record
+
+@Suite("The confirmation for removing the other record")
+@MainActor
+struct OtherRecordConfirmationTests {
+
+    static func record(_ id: String, on connection: UUID, name: String?, lastContact: String?) -> ManagedDeviceInfo {
+        var info = ManagedDeviceInfo(recordID: id, connectionID: connection, kind: .computer)
+        info.name = name
+        info.lastContact = lastContact
+        return info
+    }
+
+    @Test("It names the record with its last contact, and says the current record on its connection stays")
+    func otherConnection() throws {
+        let model = LookupModel(settings: Fixture().settings())
+        var report = Devices.mac(on: SavedData.proClientID)
+        let other = Self.record("70", on: SavedData.proPasswordID, name: "Front Desk Mac", lastContact: "2026-12-01T09:30:00Z")
+        report.otherRecords = [other]
+        model.reports = [report]
+        let message = model.recordRemovalConfirmation(other, serial: report.serial).dialogMessage
+        let contact = DateFormatting.short("2026-12-01T09:30:00Z")
+        #expect(message.contains("This is the other record: “Front Desk Mac”, last contact \(contact)."))
+        let currentName = try #require(model.connection(for: try #require(report.mdm.value))?.displayName)
+        #expect(message.contains("The current record on “\(currentName)” stays."))
+        // what removing it does is still said
+        #expect(message.contains(MDMProduct.jamfPro.removeRecordConsequence))
+    }
+
+    @Test("On the same connection the current record is told apart by its own last contact")
+    func sameConnection() {
+        let current = Self.record("7", on: SavedData.proClientID, name: "Mac", lastContact: "2026-12-20T08:00:00Z")
+        let other = Self.record("70", on: SavedData.proClientID, name: "Mac", lastContact: "2026-11-02T08:00:00Z")
+        let line = LookupModel.otherRecordLine(other, current: current, currentConnection: "Example Jamf Pro")
+        #expect(line == "This is the other record: “Mac”, last contact \(DateFormatting.short("2026-11-02T08:00:00Z")). "
+                + "The current record (last contact \(DateFormatting.short("2026-12-20T08:00:00Z"))) stays.")
+    }
+
+    @Test("A record without a name or a last contact says so plainly")
+    func bare() {
+        let other = Self.record("70", on: SavedData.proPasswordID, name: nil, lastContact: nil)
+        #expect(LookupModel.otherRecordLine(other, current: nil, currentConnection: nil)
+                == "This is the other record: no last contact reported.")
+    }
+
+    @Test("The approval still belongs to this confirmation")
+    func approval() throws {
+        let model = LookupModel(settings: Fixture().settings())
+        var report = Devices.mac(on: SavedData.proClientID)
+        let other = Self.record("70", on: SavedData.proPasswordID, name: "Front Desk Mac", lastContact: "2026-12-01T09:30:00Z")
+        report.otherRecords = [other]
+        model.reports = [report]
+        _ = try model.recordRemovalConfirmation(other, serial: report.serial).approve()
+    }
+}
+
+// MARK: - Undo Clear and Demo Mode
+
+@Suite("Undo Clear after Demo Mode was switched")
+@MainActor
+struct UndoClearDemoTests {
+
+    @Test("Rows cleared before Demo Mode was switched on don't come back in the demo")
+    func switchedOn() {
+        let settings = Fixture().settings()
+        defer { settings.demo.isOn = false }
+        let model = LookupModel(settings: settings)
+        model.reports = [Devices.mac(on: SavedData.proClientID)]
+        let saved = model.clearedRows()
+        model.clearReports()
+        settings.demo.isOn = true
+        model.demoModeChanged()
+        #expect(model.demoSwitchedSince(saved))
+        #expect(!model.restoreReports(saved))
+        #expect(model.reports.isEmpty)
+    }
+
+    @Test("Nor after it was switched on and off again")
+    func switchedBack() {
+        let settings = Fixture().settings()
+        defer { settings.demo.isOn = false }
+        let model = LookupModel(settings: settings)
+        model.reports = [Devices.mac(on: SavedData.proClientID)]
+        let saved = model.clearedRows()
+        model.clearReports()
+        settings.demo.isOn = true
+        model.demoModeChanged()
+        settings.demo.isOn = false
+        model.demoModeChanged()
+        #expect(!model.restoreReports(saved))
+        #expect(model.reports.isEmpty)
+    }
+
+    @Test("Without a switch, Undo Clear works as before")
+    func noSwitch() {
+        let model = LookupModel(settings: Fixture().settings())
+        model.reports = [Devices.mac(on: SavedData.proClientID)]
+        let saved = model.clearedRows()
+        model.clearReports()
+        #expect(!model.demoSwitchedSince(saved))
+        #expect(model.restoreReports(saved))
+        #expect(model.reports.count == 1)
+    }
+}

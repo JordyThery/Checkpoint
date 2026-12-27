@@ -1048,6 +1048,12 @@ struct ContentView: View {
         model.clearReports()
         guard !savedText.isEmpty || !saved.reports.isEmpty else { return }
         undoManager?.registerUndo(withTarget: model) { [self] model in
+            // Not across a Demo Mode switch: neither the rows nor the list
+            // come back, and the status bar says why.
+            guard !model.demoSwitchedSince(saved) else {
+                model.report(LookupModel.undoClearDemoRefusal, incomplete: true)
+                return
+            }
             if model.restoreReports(saved) || saved.reports.isEmpty {
                 serialsText = savedText
             }

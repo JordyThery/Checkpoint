@@ -601,17 +601,34 @@ final class LookupModel {
     @ObservationIgnored private(set) var editCounts: [UUID: Int] = [:]
 
     /// Rows removed by Clear, with what Undo Clear needs to put them back
-    /// safely: the connections' edit counts then, and the ones already edited.
+    /// safely: the connections' edit counts then, the ones already edited,
+    /// and Demo Mode's state and switch count then.
     struct ClearedRows {
         let reports: [DeviceReport]
         let editCounts: [UUID: Int]
         let edited: Set<UUID>
+        let demoIsOn: Bool
+        let demoSwitches: Int
     }
 
     /// The rows as they are now, for Undo Clear.
     func clearedRows() -> ClearedRows {
-        ClearedRows(reports: reports, editCounts: editCounts, edited: editedConnections)
+        ClearedRows(reports: reports, editCounts: editCounts, edited: editedConnections,
+                    demoIsOn: demo.isOn, demoSwitches: demoSwitches)
     }
+
+    /// How often Demo Mode was switched on or off: demo and real results
+    /// never share the table, so Undo Clear doesn't cross a switch.
+    @ObservationIgnored private(set) var demoSwitches = 0
+
+    /// Whether Demo Mode was switched since these rows were cleared, also
+    /// when it was switched back.
+    func demoSwitchedSince(_ saved: ClearedRows) -> Bool {
+        saved.demoIsOn != demo.isOn || saved.demoSwitches != demoSwitches
+    }
+
+    /// Why Undo Clear put nothing back, for the status bar.
+    static let undoClearDemoRefusal = "Clear can’t be undone: Demo Mode was switched on or off since. Look the devices up again."
 
     /// What a demo connection's client uses instead of the Keychain and the
     /// network; nil for a saved connection, which never gets one.
@@ -645,6 +662,7 @@ final class LookupModel {
     /// real results never mix. Clients are kept per connection ID, which never
     /// overlap between the two.
     func demoModeChanged() {
+        demoSwitches += 1
         clearReports()
     }
 
@@ -1201,6 +1219,9 @@ final class LookupModel {
     /// while a lookup or an action runs, which own the table then.
     @discardableResult
     func restoreReports(_ saved: ClearedRows) -> Bool {
+        // Rows from before a Demo Mode switch never come back: they would
+        // put real devices in the demo's table, or the demo's in the real one.
+        guard !demoSwitchedSince(saved) else { return false }
         guard restoreReports(saved.reports) else { return false }
         // A connection edited since (or before) the Clear keeps refusing
         // actions on these rows until they are looked up again, even when a
