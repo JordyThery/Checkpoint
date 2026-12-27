@@ -3106,7 +3106,6 @@ final class LookupModel {
             return try await sendAppleCommand(command, reports: reports, approval: approval)
         }
         let sent = try await sendMDMCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser)
-        if command.isLostMode { forgetLostModeState(of: reports) }
         return CommandReport(sent: sent, message: nil)
     }
 
@@ -3155,6 +3154,10 @@ final class LookupModel {
             throw ActionError(message: "\(command.title(for: product)) doesn’t apply to any of the selected devices.")
         }
 
+        // From here the command may reach a device, also when the send ends
+        // in an error or isn't confirmed: the rows' Lost Mode value is
+        // unknown either way.
+        defer { if command.isLostMode { forgetLostModeState(of: reports) } }
         let result: MDMCommand.Result
         do {
             if let school {
@@ -3195,11 +3198,13 @@ final class LookupModel {
                 switch item.outcome {
                 case .failed(let message): "\(item.target.serial): \(message)"
                 case .notProcessed: "\(item.target.serial): accepted, but not processed."
+                case .unconfirmed: "\(item.target.serial): \(item.line ?? "")"
                 default: nil
                 }
             }
             guard failures.isEmpty else {
-                throw ActionError(message: ([stopped.errorDescription ?? ""] + failures).joined(separator: "\n"))
+                let message = ([stopped.errorDescription ?? ""] + failures).joined(separator: "\n")
+                throw Self.commandError(title: command.title(for: product), message: message, result)
             }
             throw stopped
         }
@@ -3207,9 +3212,21 @@ final class LookupModel {
             // What reached its devices is said too, not only what didn't.
             let reached = result.sent.isEmpty ? []
                 : ["Sent to \(result.sent.count) of \(Self.deviceCount(result.outcomes.count))."]
-            throw ActionError(message: (reached + [problems]).joined(separator: "\n"))
+            throw Self.commandError(title: command.title(for: product),
+                                    message: (reached + [problems]).joined(separator: "\n"), result)
         }
         return result.sent.count
+    }
+
+    /// The error for a command that didn't reach every device. When the
+    /// server didn't confirm a send (a server error, a timeout or a lost
+    /// connection after the request left), the command may have been sent:
+    /// shown as "… Not Confirmed", as for Apple Business, never as
+    /// "Couldn't Send", also when another device in the same send failed.
+    nonisolated static func commandError(title: String, message: String, _ result: MDMCommand.Result) -> any Error {
+        result.outcomes.contains { $0.outcome == .unconfirmed }
+            ? UnconfirmedCommand(title: "\(title) Not Confirmed", message: message)
+            : ActionError(message: message)
     }
 
     // MARK: Clients & shared context
