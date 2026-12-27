@@ -95,3 +95,107 @@ struct UnconfirmedMDMCommandTests {
         #expect(harness.model.lostModeState(for: harness.model.reports[0]) == false)
     }
 }
+
+// MARK: - Apple data kept on a row
+
+@Suite("A refresh never replaces a row's Apple data with an older read")
+@MainActor
+struct AppleDataKeptTests {
+
+    /// An organization read at `capturedAt` that holds the device on `server`.
+    static func snapshot(_ serial: String, server: String, capturedAt: Date) throws -> ABMSnapshot {
+        let device = try #require(try AppleHarness.device(serial).abm.value?.device)
+        return ABMSnapshot(devices: [serial: device], serverIDBySerial: [serial: server], servers: [], capturedAt: capturedAt)
+    }
+
+    /// A row whose Apple data was read at `readAt`, assigned to S-NEW.
+    static func row(_ serial: String, readAt: Date?) throws -> DeviceReport {
+        var report = try AppleHarness.device(serial, server: "S-NEW")
+        guard case .found(var info) = report.abm else { return report }
+        info.readAt = readAt
+        report.abm = .found(info)
+        return report
+    }
+
+    @Test("A row read from Apple after the organization's last read keeps its data, and Apple isn't asked again")
+    func keepsNewer() async throws {
+        let harness = AppleHarness(appleServer())
+        harness.model.abmScope = .organization(SavedData.businessID)
+        let now = harness.time.now
+        harness.model.abmSnapshots[SavedData.businessID] = try Self.snapshot("TESTKEEP01", server: "S-OLD",
+                                                                              capturedAt: now.addingTimeInterval(-3_600))
+        harness.model.reports = [try Self.row("TESTKEEP01", readAt: now.addingTimeInterval(-60))]
+        await harness.model.refreshRows(["TESTKEEP01"])
+        #expect(harness.model.reports[0].abm.value?.mdmServerID == "S-NEW")
+        #expect(!harness.server.requests.contains { $0.path.hasPrefix("/v1/orgDevices") }, "no request to Apple for the row")
+    }
+
+    @Test("A row from that same read, or an older one, takes the organization's read as before",
+          arguments: [-3_600.0, -7_200.0])
+    func takesSnapshot(offset: Double) async throws {
+        let harness = AppleHarness(appleServer())
+        harness.model.abmScope = .organization(SavedData.businessID)
+        let now = harness.time.now
+        harness.model.abmSnapshots[SavedData.businessID] = try Self.snapshot("TESTKEEP01", server: "S-OLD",
+                                                                              capturedAt: now.addingTimeInterval(-3_600))
+        harness.model.reports = [try Self.row("TESTKEEP01", readAt: now.addingTimeInterval(offset))]
+        await harness.model.refreshRows(["TESTKEEP01"])
+        #expect(harness.model.reports[0].abm.value?.mdmServerID == "S-OLD")
+        #expect(harness.model.reports[0].abm.value?.readAt == now.addingTimeInterval(-3_600))
+    }
+
+    @Test("A small lookup that asked Apple itself marks the row with its time; the refresh after it keeps that read")
+    func lookupThenRefresh() async throws {
+        let server = appleServer { request in
+            if request.path == "/v1/mdmServers" { return .json(200, #"{"data":[{"id":"S-NEW","attributes":{"serverName":"New"}}]}"#) }
+            if request.path == "/v1/orgDevices", let filter = request.queryValue("filter[serialNumber]") {
+                let items = filter.split(separator: ",").map { #"{"type":"orgDevices","id":"\#($0)","attributes":\#(AppleFixtures.device(String($0)))}"# }
+                return .json(200, #"{"data":[\#(items.joined(separator: ","))]}"#)
+            }
+            if request.path.hasSuffix("/relationships/assignedServer") { return .json(200, #"{"data":{"type":"mdmServers","id":"S-NEW"}}"#) }
+            return nil
+        }
+        let harness = AppleHarness(server)
+        harness.model.abmScope = .organization(SavedData.businessID)
+        // the organization was read an hour ago, when the device was on S-OLD
+        harness.model.abmSnapshots[SavedData.businessID] = try Self.snapshot("TESTKEEP01", server: "S-OLD",
+                                                                              capturedAt: harness.time.now.addingTimeInterval(-3_600))
+        await harness.model.lookUp(serialsText: "TESTKEEP01")
+        #expect(harness.model.reports.first?.abm.value?.mdmServerID == "S-NEW")
+        #expect(harness.model.reports.first?.abm.value?.readAt == harness.time.now)
+        let asked = server.requests.count
+        await harness.model.refreshRows(["TESTKEEP01"])
+        #expect(harness.model.reports.first?.abm.value?.mdmServerID == "S-NEW", "not back to the read of an hour ago")
+        #expect(server.requests.count == asked, "and nothing more is asked of Apple")
+    }
+
+    @Test("Without a time on the row, or for another organization's read, nothing is kept")
+    func rule() throws {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        let times = [SavedData.businessID: now]
+        #expect(LookupModel.keepsAppleData(try Self.row("A1B2C3D4", readAt: now.addingTimeInterval(1)).abm, snapshotTimes: times))
+        #expect(!LookupModel.keepsAppleData(try Self.row("A1B2C3D4", readAt: now).abm, snapshotTimes: times))
+        #expect(!LookupModel.keepsAppleData(try Self.row("A1B2C3D4", readAt: nil).abm, snapshotTimes: times))
+        #expect(!LookupModel.keepsAppleData(try Self.row("A1B2C3D4", readAt: now.addingTimeInterval(1)).abm,
+                                            snapshotTimes: [SavedData.schoolID: now]))
+        #expect(!LookupModel.keepsAppleData(.notFound, snapshotTimes: times))
+    }
+}
+
+// MARK: - Import
+
+@Suite("Import: the separator that comes first in the line")
+@MainActor
+struct ImportSeparatorTests {
+
+    @Test("The first column ends at whichever separator comes first")
+    func firstSeparator() {
+        // a comma-separated line with a tab in a later column
+        #expect(LookupModel.parseImportedList("TESTSER001,Front desk\tiPad") == ["TESTSER001"])
+        // a semicolon-separated line with a comma in a later column
+        #expect(LookupModel.parseImportedList("TESTSER002;Desk, second floor") == ["TESTSER002"])
+        // a tab-separated line with a comma in a later column, as before
+        #expect(LookupModel.parseImportedList("TESTSER003\tDesk, second floor") == ["TESTSER003"])
+        #expect(LookupModel.parseImportedList("TESTSER004") == ["TESTSER004"])
+    }
+}

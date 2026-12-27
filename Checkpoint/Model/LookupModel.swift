@@ -31,6 +31,10 @@ struct ABMInfo: Sendable {
     /// Apple says the device is assigned, but which service couldn't be read:
     /// shown as unknown, not unassigned.
     var assignmentUnknown: Bool = false
+    /// When Apple was asked for this: the time of the organization's read
+    /// it came from, or of the lookup that read the device itself. A refresh
+    /// never replaces it with an older read (`refreshRows`).
+    var readAt: Date?
 
     var isReleased: Bool { device.releasedFromOrgDateTime != nil }
 }
@@ -1564,9 +1568,18 @@ final class LookupModel {
             refreshing: true,
             prestageScopeChanged: prestageScopeChanged
         )
+        // The time of each organization's read this refresh reuses.
+        let snapshotTimes = Dictionary(context.abmOrgs.compactMap { org in org.snapshot.map { (org.id, $0.capturedAt) } },
+                                       uniquingKeysWith: { first, _ in first })
         for serial in serials {
-            guard reports.contains(where: { $0.serial == serial }) else { continue }
-            let abmState = await Self.fetchABM(context: context, serial: serial)
+            guard let row = reports.first(where: { $0.serial == serial }) else { continue }
+            // A refresh reuses the organization's last read whatever its age,
+            // instead of asking Apple again for every row (assignments are
+            // read per device, against Apple's per-minute limit). A row read
+            // from Apple after that read keeps its newer data.
+            let abmState = Self.keepsAppleData(row.abm, snapshotTimes: snapshotTimes)
+                ? row.abm
+                : await Self.fetchABM(context: context, serial: serial)
             let states = Self.fetchMDMStates(context: context, serial: serial)
             let resolved = Self.resolveRecords(serial: serial, abm: abmState, states: states, context: context)
             // Looked up after the read: the table may have changed meanwhile
@@ -1579,6 +1592,14 @@ final class LookupModel {
             reports[index].unreadConnections = resolved.unread
             if countsProgress { completedLookups += 1 }
         }
+    }
+
+    /// Whether a row's Apple data is newer than the organization's read a
+    /// refresh would replace it with. Nothing is asked of Apple either way.
+    nonisolated static func keepsAppleData(_ current: FetchState<ABMInfo>, snapshotTimes: [UUID: Date]) -> Bool {
+        guard case .found(let info) = current, let org = info.orgID, let readAt = info.readAt,
+              let snapshotTime = snapshotTimes[org] else { return false }
+        return snapshotTime < readAt
     }
 
     // MARK: Import
@@ -1604,8 +1625,8 @@ final class LookupModel {
             let line = rawLine.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{FEFF}")))
             guard !line.isEmpty else { continue }
             defer { isFirstLine = false }
-            // a tab first: a tab-separated line can hold a comma in a later column
-            let separator: Character? = ("\t,;" as String).first { line.contains($0) }
+            // whichever comes first in the line: a later column can hold another one
+            let separator: Character? = line.first { "\t,;".contains($0) }
             let field = separator.map { String(line.split(separator: $0, omittingEmptySubsequences: false).first ?? "") } ?? line
             let token = field.trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'")).uppercased()
             guard token.count >= 6, token.count <= 20,
@@ -3409,6 +3430,9 @@ final class LookupModel {
         var devices: [String: ABMDevice]?
         var devicesFailure: String?
         var mdmServerNames: [String: String] = [:]
+        /// When this lookup or refresh started asking Apple: the time on a
+        /// device it reads itself, without a snapshot.
+        var readAt: Date?
     }
 
     /// One MDM connection as a lookup sees it: its client, and the per-server
@@ -3624,6 +3648,7 @@ final class LookupModel {
             let org = pair.org
             var entry = ABMOrgContext(id: org.id, name: org.displayName, kind: org.kind, client: pair.client)
             entry.snapshot = usableSnapshot(org) ?? fresh[org.id]
+            entry.readAt = now
             entry.snapshotFailed = readInBulk && entry.snapshot == nil
             if entry.snapshot == nil, let result = filtered[org.id] {
                 switch result {
@@ -3976,7 +4001,8 @@ final class LookupModel {
                 mdmServerName: serverID.map { org.mdmServerNames[$0] ?? $0 },
                 coverage: [],
                 coverageLoaded: false,
-                assignmentUnknown: snapshot.unknownAssignments.contains(serial.uppercased())
+                assignmentUnknown: snapshot.unknownAssignments.contains(serial.uppercased()),
+                readAt: snapshot.capturedAt
             ))
         }
         if let failure = org.devicesFailure { return .failed(failure) }
@@ -4017,7 +4043,8 @@ final class LookupModel {
                 mdmServerName: serverID.map { org.mdmServerNames[$0] ?? $0 },
                 coverage: coverage ?? [],
                 coverageLoaded: coverage != nil,
-                assignmentUnknown: assignmentUnknown
+                assignmentUnknown: assignmentUnknown,
+                readAt: org.readAt
             ))
         }
         return state
