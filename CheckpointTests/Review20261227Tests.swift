@@ -169,6 +169,71 @@ struct AppleDataKeptTests {
         #expect(server.requests.count == asked, "and nothing more is asked of Apple")
     }
 
+    /// A fake Apple that holds none of the serials asked for.
+    static func emptyApple() -> MockServer {
+        appleServer { request in
+            if request.path == "/v1/mdmServers" { return .json(200, #"{"data":[]}"#) }
+            if request.path == "/v1/orgDevices" { return .json(200, #"{"data":[]}"#) }
+            return nil
+        }
+    }
+
+    @Test("A device Apple no longer has, looked up on its own, doesn't come back from the organization's older read")
+    func releasedSinceStaysNotFound() async throws {
+        let server = Self.emptyApple()
+        let harness = AppleHarness(server)
+        harness.model.abmScope = .organization(SavedData.businessID)
+        // the organization was read an hour ago, when it still held the device
+        harness.model.abmSnapshots[SavedData.businessID] = try Self.snapshot("TESTKEEP01", server: "S-OLD",
+                                                                              capturedAt: harness.time.now.addingTimeInterval(-3_600))
+        await harness.model.lookUp(serialsText: "TESTKEEP01")
+        guard case .notFound? = harness.model.reports.first?.abm else {
+            Issue.record("the lookup asked Apple, which no longer has the device: \(String(describing: harness.model.reports.first?.abm))")
+            return
+        }
+        #expect(harness.model.reports.first?.appleAnswerTimes[SavedData.businessID] == harness.time.now)
+        let asked = server.requests.count
+        await harness.model.refreshRows(["TESTKEEP01"])
+        guard case .notFound? = harness.model.reports.first?.abm else {
+            Issue.record("the refresh brought the device back from the older read")
+            return
+        }
+        #expect(server.requests.count == asked, "and nothing more is asked of Apple")
+    }
+
+    @Test("A row that was not found in the organization's read itself takes a newer read of the organization")
+    func notFoundTakesNewerRead() async throws {
+        let harness = AppleHarness(appleServer())
+        harness.model.abmScope = .organization(SavedData.businessID)
+        let now = harness.time.now
+        var row = DeviceReport(serial: "TESTKEEP01")
+        row.abm = .notFound
+        row.appleAnswerTimes = [SavedData.businessID: now.addingTimeInterval(-7_200)]
+        harness.model.reports = [row]
+        harness.model.abmSnapshots[SavedData.businessID] = try Self.snapshot("TESTKEEP01", server: "S-NEW",
+                                                                              capturedAt: now.addingTimeInterval(-60))
+        await harness.model.refreshRows(["TESTKEEP01"])
+        #expect(harness.model.reports[0].abm.value?.mdmServerID == "S-NEW")
+        #expect(harness.model.reports[0].appleAnswerTimes[SavedData.businessID] == now.addingTimeInterval(-60))
+    }
+
+    @Test("Which organizations' reads are older than the row's own answer")
+    func outdated() {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        var row = DeviceReport(serial: "A1B2C3D4")
+        row.appleAnswerTimes = [SavedData.businessID: now]
+        #expect(LookupModel.outdatedOrganizations(for: row, snapshotTimes: [SavedData.businessID: now.addingTimeInterval(-1)])
+                == [SavedData.businessID])
+        #expect(LookupModel.outdatedOrganizations(for: row, snapshotTimes: [SavedData.businessID: now]).isEmpty)
+        #expect(LookupModel.outdatedOrganizations(for: row, snapshotTimes: [SavedData.schoolID: now.addingTimeInterval(-1)]).isEmpty,
+                "an organization the row has no answer from")
+        // a failed read keeps the earlier times; an answer replaces them
+        #expect(LookupModel.answerTimes(after: .failed("x"), earlier: row.appleAnswerTimes, read: [SavedData.businessID: now.addingTimeInterval(9)])
+                == row.appleAnswerTimes)
+        #expect(LookupModel.answerTimes(after: .notFound, earlier: row.appleAnswerTimes, read: [SavedData.businessID: now.addingTimeInterval(9)])
+                == [SavedData.businessID: now.addingTimeInterval(9)])
+    }
+
     @Test("Without a time on the row, or for another organization's read, nothing is kept")
     func rule() throws {
         let now = Date(timeIntervalSince1970: 1_790_000_000)

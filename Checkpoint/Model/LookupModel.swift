@@ -117,6 +117,11 @@ struct DeviceReport: Identifiable, Sendable {
     /// be incomplete, so its finding is unverified and Look Up Failed Again
     /// reads it.
     var unreadConnections: [String] = []
+    /// When each Apple organization last answered for this device, found or
+    /// not: the time of the organization's read the answer came from, or of
+    /// the lookup that asked Apple itself. A refresh never puts an older
+    /// read of an organization over it (`refreshRows`).
+    var appleAnswerTimes: [UUID: Date] = [:]
 
     /// Apple or an MDM couldn't read the device (a stopped read included).
     var readFailed: Bool {
@@ -1504,6 +1509,7 @@ final class LookupModel {
         // When the Apple side comes from an organization read earlier, the
         // status bar says when (`snapshotReadSummary`).
         snapshotReads = context.abmOrgs.compactMap { org in org.snapshot.map { (org.name, $0.capturedAt) } }
+        let answerTimes = Self.appleAnswerTimes(context)
         typealias RowResult = (String, FetchState<ABMInfo>, FetchState<ManagedDeviceInfo>, [ManagedDeviceInfo], MDMVerdict?, [String])
         await withTaskGroup(of: RowResult.self) { group in
             var pending = serials.makeIterator()
@@ -1520,6 +1526,7 @@ final class LookupModel {
             for await (serial, abmState, mdmState, others, verdict, unread) in group {
                 if let index = reports.firstIndex(where: { $0.serial == serial }) {
                     reports[index].abm = abmState
+                    reports[index].appleAnswerTimes = Self.answerTimes(after: abmState, earlier: [:], read: answerTimes)
                     reports[index].mdm = mdmState
                     reports[index].otherRecords = others
                     reports[index].mdmVerdict = verdict
@@ -1592,21 +1599,38 @@ final class LookupModel {
         // The time of each organization's read this refresh reuses.
         let snapshotTimes = Dictionary(context.abmOrgs.compactMap { org in org.snapshot.map { (org.id, $0.capturedAt) } },
                                        uniquingKeysWith: { first, _ in first })
+        let answerTimes = Self.appleAnswerTimes(context)
         for serial in serials {
             guard let row = reports.first(where: { $0.serial == serial }) else { continue }
             // A refresh reuses the organization's last read whatever its age,
             // instead of asking Apple again for every row (assignments are
             // read per device, against Apple's per-minute limit). A row read
             // from Apple after that read keeps its newer data.
-            let abmState = Self.keepsAppleData(row.abm, snapshotTimes: snapshotTimes)
-                ? row.abm
-                : await Self.fetchABM(context: context, serial: serial)
+            // The same goes for "not in this organization": an organization
+            // whose read is older than the row's own answer from it isn't
+            // asked for this row, so a device Apple no longer has (released
+            // since) doesn't come back from the older read.
+            let outdated = Self.outdatedOrganizations(for: row, snapshotTimes: snapshotTimes)
+            let abmState: FetchState<ABMInfo>
+            if Self.keepsAppleData(row.abm, snapshotTimes: snapshotTimes) {
+                abmState = row.abm
+            } else if outdated.isEmpty {
+                abmState = await Self.fetchABM(context: context, serial: serial)
+            } else {
+                var current = context
+                current.abmOrgs.removeAll { outdated.contains($0.id) }
+                // every organization's read is older than the row: its answer stands
+                abmState = current.abmOrgs.isEmpty ? row.abm : await Self.fetchABM(context: current, serial: serial)
+            }
+            let answered = Self.answerTimes(after: abmState, earlier: row.appleAnswerTimes,
+                                            read: answerTimes.filter { !outdated.contains($0.key) })
             let states = Self.fetchMDMStates(context: context, serial: serial)
             let resolved = Self.resolveRecords(serial: serial, abm: abmState, states: states, context: context)
             // Looked up after the read: the table may have changed meanwhile
             // (emptied by Demo Mode), so an index from before it can be gone.
             guard let index = reports.firstIndex(where: { $0.serial == serial }) else { continue }
             reports[index].abm = abmState
+            reports[index].appleAnswerTimes = answered
             reports[index].mdm = resolved.mdm
             reports[index].otherRecords = resolved.others
             reports[index].mdmVerdict = resolved.verdict
@@ -1621,6 +1645,30 @@ final class LookupModel {
         guard case .found(let info) = current, let org = info.orgID, let readAt = info.readAt,
               let snapshotTime = snapshotTimes[org] else { return false }
         return snapshotTime < readAt
+    }
+
+    /// The organizations whose read a refresh would reuse although the row
+    /// holds a newer answer from them.
+    nonisolated static func outdatedOrganizations(for row: DeviceReport, snapshotTimes: [UUID: Date]) -> Set<UUID> {
+        Set(snapshotTimes.filter { org, captured in row.appleAnswerTimes[org].map { captured < $0 } ?? false }.keys)
+    }
+
+    /// When each organization of a lookup or refresh answers: the time of
+    /// its read in hand, or of this lookup when it asks Apple itself. An
+    /// organization that couldn't be read gives no answer.
+    private static func appleAnswerTimes(_ context: LookupContext) -> [UUID: Date] {
+        var times: [UUID: Date] = [:]
+        for org in context.abmOrgs where !org.snapshotFailed && org.devicesFailure == nil {
+            if let time = org.snapshot?.capturedAt ?? org.readAt { times[org.id] = time }
+        }
+        return times
+    }
+
+    /// A row's answer times after a read: the organizations just read
+    /// replace their earlier time; a failed read changes nothing.
+    nonisolated static func answerTimes(after state: FetchState<ABMInfo>, earlier: [UUID: Date], read: [UUID: Date]) -> [UUID: Date] {
+        if case .failed = state { return earlier }
+        return earlier.merging(read) { _, new in new }
     }
 
     // MARK: Import

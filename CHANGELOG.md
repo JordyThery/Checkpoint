@@ -12,7 +12,7 @@
 - After a connection or Apple organization is changed to another server or account, its devices looked up before the change are no longer read in the inspector, and Assign, Unassign, Release and migrations wait until you look them up again, also when the results were brought back with Undo Clear. A device whose Apple organization was removed is no longer read from another organization.
 - A command that reached Jamf Pro, Jamf School or Intune but got a server error, timed out or lost its connection is now shown as “Not Confirmed”, as for Apple Business, instead of “Couldn’t Send”: it may have been sent, so check the device before sending it again. The activity log lists it as a warning.
 - After a Lost Mode command that ended in an error or wasn’t confirmed, the device’s Lost Mode state is unknown until it’s looked up again, so no Lost Mode command is dimmed by an outdated state.
-- The refresh after an action no longer replaces a device’s Apple data with an older read of the organization.
+- The refresh after an action no longer replaces a device’s Apple data with an older read of the organization, and a device Apple no longer holds (released since that read, for example) no longer comes back from it.
 - The confirmation for deleting another record of a device says which record it is, with its last contact, and that the current record stays.
 - Undo Clear no longer brings back results after Demo Mode was switched on or off; the status bar says why.
 - Import Serial Numbers splits each line on whichever separator comes first: a comma, semicolon or tab.
