@@ -10,7 +10,12 @@
 - When Intune or Jamf Pro holds two records for one serial number, the one heard from last is shown and the other is listed in the inspector under “Another Record on …”, where it can be deleted. Previously whichever the server listed first was shown, and commands could go to an old record. Such a record is never part of Remove Stale Records: the device’s finding says that the connection holds more than one record for it. The filter for such devices is now “More than one MDM record”.
 - Import Serial Numbers keeps the first serial number of a file saved as “CSV UTF-8” by Excel, reads tab-separated files, and says how many lines without a serial number were skipped.
 - After a connection or Apple organization is changed to another server or account, its devices looked up before the change are no longer read in the inspector, and Assign, Unassign, Release and migrations wait until you look them up again, also when the results were brought back with Undo Clear. A device whose Apple organization was removed is no longer read from another organization.
-- A command that reached Jamf Pro, Jamf School or Intune but got a server error, timed out or lost its connection is now reported as “may have been sent”, with advice to check the device before sending it again, instead of as failed.
+- A command that reached Jamf Pro, Jamf School or Intune but got a server error, timed out or lost its connection is now shown as “Not Confirmed”, as for Apple Business, instead of “Couldn’t Send”: it may have been sent, so check the device before sending it again. The activity log lists it as a warning.
+- After a Lost Mode command that ended in an error or wasn’t confirmed, the device’s Lost Mode state is unknown until it’s looked up again, so no Lost Mode command is dimmed by an outdated state.
+- The refresh after an action no longer replaces a device’s Apple data with an older read of the organization, and a device Apple no longer holds (released since that read, for example) no longer comes back from it.
+- The confirmation for deleting another record of a device says which record it is, with its last contact, and that the current record stays.
+- Undo Clear no longer brings back results after Demo Mode was switched on or off; the status bar says why.
+- Import Serial Numbers splits each line on whichever separator comes first: a comma, semicolon or tab.
 - A server address with a username or password in it is refused in Settings › Connections, and the activity log no longer shows that part of an address.
 
 ## 2.14.1 — 2026-12-18

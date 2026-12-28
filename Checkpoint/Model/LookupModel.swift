@@ -31,6 +31,10 @@ struct ABMInfo: Sendable {
     /// Apple says the device is assigned, but which service couldn't be read:
     /// shown as unknown, not unassigned.
     var assignmentUnknown: Bool = false
+    /// When Apple was asked for this: the time of the organization's read
+    /// it came from, or of the lookup that read the device itself. A refresh
+    /// never replaces it with an older read (`refreshRows`).
+    var readAt: Date?
 
     var isReleased: Bool { device.releasedFromOrgDateTime != nil }
 }
@@ -113,6 +117,11 @@ struct DeviceReport: Identifiable, Sendable {
     /// be incomplete, so its finding is unverified and Look Up Failed Again
     /// reads it.
     var unreadConnections: [String] = []
+    /// When each Apple organization last answered for this device, found or
+    /// not: the time of the organization's read the answer came from, or of
+    /// the lookup that asked Apple itself. A refresh never puts an older
+    /// read of an organization over it (`refreshRows`).
+    var appleAnswerTimes: [UUID: Date] = [:]
 
     /// Apple or an MDM couldn't read the device (a stopped read included).
     var readFailed: Bool {
@@ -597,17 +606,34 @@ final class LookupModel {
     @ObservationIgnored private(set) var editCounts: [UUID: Int] = [:]
 
     /// Rows removed by Clear, with what Undo Clear needs to put them back
-    /// safely: the connections' edit counts then, and the ones already edited.
+    /// safely: the connections' edit counts then, the ones already edited,
+    /// and Demo Mode's state and switch count then.
     struct ClearedRows {
         let reports: [DeviceReport]
         let editCounts: [UUID: Int]
         let edited: Set<UUID>
+        let demoIsOn: Bool
+        let demoSwitches: Int
     }
 
     /// The rows as they are now, for Undo Clear.
     func clearedRows() -> ClearedRows {
-        ClearedRows(reports: reports, editCounts: editCounts, edited: editedConnections)
+        ClearedRows(reports: reports, editCounts: editCounts, edited: editedConnections,
+                    demoIsOn: demo.isOn, demoSwitches: demoSwitches)
     }
+
+    /// How often Demo Mode was switched on or off: demo and real results
+    /// never share the table, so Undo Clear doesn't cross a switch.
+    @ObservationIgnored private(set) var demoSwitches = 0
+
+    /// Whether Demo Mode was switched since these rows were cleared, also
+    /// when it was switched back.
+    func demoSwitchedSince(_ saved: ClearedRows) -> Bool {
+        saved.demoIsOn != demo.isOn || saved.demoSwitches != demoSwitches
+    }
+
+    /// Why Undo Clear put nothing back, for the status bar.
+    static let undoClearDemoRefusal = "Clear can’t be undone: Demo Mode was switched on or off since. Look the devices up again."
 
     /// What a demo connection's client uses instead of the Keychain and the
     /// network; nil for a saved connection, which never gets one.
@@ -641,6 +667,7 @@ final class LookupModel {
     /// real results never mix. Clients are kept per connection ID, which never
     /// overlap between the two.
     func demoModeChanged() {
+        demoSwitches += 1
         clearReports()
     }
 
@@ -1197,6 +1224,9 @@ final class LookupModel {
     /// while a lookup or an action runs, which own the table then.
     @discardableResult
     func restoreReports(_ saved: ClearedRows) -> Bool {
+        // Rows from before a Demo Mode switch never come back: they would
+        // put real devices in the demo's table, or the demo's in the real one.
+        guard !demoSwitchedSince(saved) else { return false }
         guard restoreReports(saved.reports) else { return false }
         // A connection edited since (or before) the Clear keeps refusing
         // actions on these rows until they are looked up again, even when a
@@ -1479,6 +1509,7 @@ final class LookupModel {
         // When the Apple side comes from an organization read earlier, the
         // status bar says when (`snapshotReadSummary`).
         snapshotReads = context.abmOrgs.compactMap { org in org.snapshot.map { (org.name, $0.capturedAt) } }
+        let answerTimes = Self.appleAnswerTimes(context)
         typealias RowResult = (String, FetchState<ABMInfo>, FetchState<ManagedDeviceInfo>, [ManagedDeviceInfo], MDMVerdict?, [String])
         await withTaskGroup(of: RowResult.self) { group in
             var pending = serials.makeIterator()
@@ -1495,6 +1526,7 @@ final class LookupModel {
             for await (serial, abmState, mdmState, others, verdict, unread) in group {
                 if let index = reports.firstIndex(where: { $0.serial == serial }) {
                     reports[index].abm = abmState
+                    reports[index].appleAnswerTimes = Self.answerTimes(after: abmState, earlier: [:], read: answerTimes)
                     reports[index].mdm = mdmState
                     reports[index].otherRecords = others
                     reports[index].mdmVerdict = verdict
@@ -1564,21 +1596,79 @@ final class LookupModel {
             refreshing: true,
             prestageScopeChanged: prestageScopeChanged
         )
+        // The time of each organization's read this refresh reuses.
+        let snapshotTimes = Dictionary(context.abmOrgs.compactMap { org in org.snapshot.map { (org.id, $0.capturedAt) } },
+                                       uniquingKeysWith: { first, _ in first })
+        let answerTimes = Self.appleAnswerTimes(context)
         for serial in serials {
-            guard reports.contains(where: { $0.serial == serial }) else { continue }
-            let abmState = await Self.fetchABM(context: context, serial: serial)
+            guard let row = reports.first(where: { $0.serial == serial }) else { continue }
+            // A refresh reuses the organization's last read whatever its age,
+            // instead of asking Apple again for every row (assignments are
+            // read per device, against Apple's per-minute limit). A row read
+            // from Apple after that read keeps its newer data.
+            // The same goes for "not in this organization": an organization
+            // whose read is older than the row's own answer from it isn't
+            // asked for this row, so a device Apple no longer has (released
+            // since) doesn't come back from the older read.
+            let outdated = Self.outdatedOrganizations(for: row, snapshotTimes: snapshotTimes)
+            let abmState: FetchState<ABMInfo>
+            if Self.keepsAppleData(row.abm, snapshotTimes: snapshotTimes) {
+                abmState = row.abm
+            } else if outdated.isEmpty {
+                abmState = await Self.fetchABM(context: context, serial: serial)
+            } else {
+                var current = context
+                current.abmOrgs.removeAll { outdated.contains($0.id) }
+                // every organization's read is older than the row: its answer stands
+                abmState = current.abmOrgs.isEmpty ? row.abm : await Self.fetchABM(context: current, serial: serial)
+            }
+            let answered = Self.answerTimes(after: abmState, earlier: row.appleAnswerTimes,
+                                            read: answerTimes.filter { !outdated.contains($0.key) })
             let states = Self.fetchMDMStates(context: context, serial: serial)
             let resolved = Self.resolveRecords(serial: serial, abm: abmState, states: states, context: context)
             // Looked up after the read: the table may have changed meanwhile
             // (emptied by Demo Mode), so an index from before it can be gone.
             guard let index = reports.firstIndex(where: { $0.serial == serial }) else { continue }
             reports[index].abm = abmState
+            reports[index].appleAnswerTimes = answered
             reports[index].mdm = resolved.mdm
             reports[index].otherRecords = resolved.others
             reports[index].mdmVerdict = resolved.verdict
             reports[index].unreadConnections = resolved.unread
             if countsProgress { completedLookups += 1 }
         }
+    }
+
+    /// Whether a row's Apple data is newer than the organization's read a
+    /// refresh would replace it with. Nothing is asked of Apple either way.
+    nonisolated static func keepsAppleData(_ current: FetchState<ABMInfo>, snapshotTimes: [UUID: Date]) -> Bool {
+        guard case .found(let info) = current, let org = info.orgID, let readAt = info.readAt,
+              let snapshotTime = snapshotTimes[org] else { return false }
+        return snapshotTime < readAt
+    }
+
+    /// The organizations whose read a refresh would reuse although the row
+    /// holds a newer answer from them.
+    nonisolated static func outdatedOrganizations(for row: DeviceReport, snapshotTimes: [UUID: Date]) -> Set<UUID> {
+        Set(snapshotTimes.filter { org, captured in row.appleAnswerTimes[org].map { captured < $0 } ?? false }.keys)
+    }
+
+    /// When each organization of a lookup or refresh answers: the time of
+    /// its read in hand, or of this lookup when it asks Apple itself. An
+    /// organization that couldn't be read gives no answer.
+    private static func appleAnswerTimes(_ context: LookupContext) -> [UUID: Date] {
+        var times: [UUID: Date] = [:]
+        for org in context.abmOrgs where !org.snapshotFailed && org.devicesFailure == nil {
+            if let time = org.snapshot?.capturedAt ?? org.readAt { times[org.id] = time }
+        }
+        return times
+    }
+
+    /// A row's answer times after a read: the organizations just read
+    /// replace their earlier time; a failed read changes nothing.
+    nonisolated static func answerTimes(after state: FetchState<ABMInfo>, earlier: [UUID: Date], read: [UUID: Date]) -> [UUID: Date] {
+        if case .failed = state { return earlier }
+        return earlier.merging(read) { _, new in new }
     }
 
     // MARK: Import
@@ -1604,8 +1694,8 @@ final class LookupModel {
             let line = rawLine.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{FEFF}")))
             guard !line.isEmpty else { continue }
             defer { isFirstLine = false }
-            // a tab first: a tab-separated line can hold a comma in a later column
-            let separator: Character? = ("\t,;" as String).first { line.contains($0) }
+            // whichever comes first in the line: a later column can hold another one
+            let separator: Character? = line.first { "\t,;".contains($0) }
             let field = separator.map { String(line.split(separator: $0, omittingEmptySubsequences: false).first ?? "") } ?? line
             let token = field.trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'")).uppercased()
             guard token.count >= 6, token.count <= 20,
@@ -3106,7 +3196,6 @@ final class LookupModel {
             return try await sendAppleCommand(command, reports: reports, approval: approval)
         }
         let sent = try await sendMDMCommand(command, reports: reports, approval: approval, notifyingUser: notifyingUser)
-        if command.isLostMode { forgetLostModeState(of: reports) }
         return CommandReport(sent: sent, message: nil)
     }
 
@@ -3155,6 +3244,10 @@ final class LookupModel {
             throw ActionError(message: "\(command.title(for: product)) doesn’t apply to any of the selected devices.")
         }
 
+        // From here the command may reach a device, also when the send ends
+        // in an error or isn't confirmed: the rows' Lost Mode value is
+        // unknown either way.
+        defer { if command.isLostMode { forgetLostModeState(of: reports) } }
         let result: MDMCommand.Result
         do {
             if let school {
@@ -3195,11 +3288,13 @@ final class LookupModel {
                 switch item.outcome {
                 case .failed(let message): "\(item.target.serial): \(message)"
                 case .notProcessed: "\(item.target.serial): accepted, but not processed."
+                case .unconfirmed: "\(item.target.serial): \(item.line ?? "")"
                 default: nil
                 }
             }
             guard failures.isEmpty else {
-                throw ActionError(message: ([stopped.errorDescription ?? ""] + failures).joined(separator: "\n"))
+                let message = ([stopped.errorDescription ?? ""] + failures).joined(separator: "\n")
+                throw Self.commandError(title: command.title(for: product), message: message, result)
             }
             throw stopped
         }
@@ -3207,9 +3302,21 @@ final class LookupModel {
             // What reached its devices is said too, not only what didn't.
             let reached = result.sent.isEmpty ? []
                 : ["Sent to \(result.sent.count) of \(Self.deviceCount(result.outcomes.count))."]
-            throw ActionError(message: (reached + [problems]).joined(separator: "\n"))
+            throw Self.commandError(title: command.title(for: product),
+                                    message: (reached + [problems]).joined(separator: "\n"), result)
         }
         return result.sent.count
+    }
+
+    /// The error for a command that didn't reach every device. When the
+    /// server didn't confirm a send (a server error, a timeout or a lost
+    /// connection after the request left), the command may have been sent:
+    /// shown as "… Not Confirmed", as for Apple Business, never as
+    /// "Couldn't Send", also when another device in the same send failed.
+    nonisolated static func commandError(title: String, message: String, _ result: MDMCommand.Result) -> any Error {
+        result.outcomes.contains { $0.outcome == .unconfirmed }
+            ? UnconfirmedCommand(title: "\(title) Not Confirmed", message: message)
+            : ActionError(message: message)
     }
 
     // MARK: Clients & shared context
@@ -3392,6 +3499,9 @@ final class LookupModel {
         var devices: [String: ABMDevice]?
         var devicesFailure: String?
         var mdmServerNames: [String: String] = [:]
+        /// When this lookup or refresh started asking Apple: the time on a
+        /// device it reads itself, without a snapshot.
+        var readAt: Date?
     }
 
     /// One MDM connection as a lookup sees it: its client, and the per-server
@@ -3607,6 +3717,7 @@ final class LookupModel {
             let org = pair.org
             var entry = ABMOrgContext(id: org.id, name: org.displayName, kind: org.kind, client: pair.client)
             entry.snapshot = usableSnapshot(org) ?? fresh[org.id]
+            entry.readAt = now
             entry.snapshotFailed = readInBulk && entry.snapshot == nil
             if entry.snapshot == nil, let result = filtered[org.id] {
                 switch result {
@@ -3959,7 +4070,8 @@ final class LookupModel {
                 mdmServerName: serverID.map { org.mdmServerNames[$0] ?? $0 },
                 coverage: [],
                 coverageLoaded: false,
-                assignmentUnknown: snapshot.unknownAssignments.contains(serial.uppercased())
+                assignmentUnknown: snapshot.unknownAssignments.contains(serial.uppercased()),
+                readAt: snapshot.capturedAt
             ))
         }
         if let failure = org.devicesFailure { return .failed(failure) }
@@ -4000,7 +4112,8 @@ final class LookupModel {
                 mdmServerName: serverID.map { org.mdmServerNames[$0] ?? $0 },
                 coverage: coverage ?? [],
                 coverageLoaded: coverage != nil,
-                assignmentUnknown: assignmentUnknown
+                assignmentUnknown: assignmentUnknown,
+                readAt: org.readAt
             ))
         }
         return state

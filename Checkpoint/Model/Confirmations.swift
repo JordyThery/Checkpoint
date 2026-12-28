@@ -68,15 +68,40 @@ extension LookupModel {
     }
 
     /// One record beside the working one (the inspector's stale record).
+    /// Its message says which record goes (its name and last contact) and
+    /// that the current record stays, before what removing it does.
     func recordRemovalConfirmation(_ info: ManagedDeviceInfo, serial: String) -> MDMCommand.Confirmation {
         let connection = connection(for: info)
         let product = connection?.product ?? .jamfPro
+        let current = reports.first { $0.serial == serial }?.mdm.value
+        let which = Self.otherRecordLine(info, current: current,
+                                         currentConnection: current.flatMap { self.connection(for: $0)?.displayName })
         let confirmation = MDMCommand.Confirmation(
-            action: product.removeRecordAction, subject: serial, count: 1, message: product.removeRecordConsequence,
+            action: product.removeRecordAction, subject: serial, count: 1,
+            message: which + "\n\n" + product.removeRecordConsequence,
             irreversible: product != .jamfSchool, namesConnection: true,
             connectionName: connection?.displayName, isDestructive: true)
         return Self.removal(confirmation, product: product, serials: [serial], connectionName: connection?.displayName,
                             destination: connection.flatMap { connectionDestination($0) })
+    }
+
+    /// "This is the other record: “Front Desk Mac”, last contact 12 Dec 2026
+    /// at 10:02. The current record on “Jamf Pro” stays." When both are on
+    /// the same connection, the current record is told apart by its own last
+    /// contact instead.
+    nonisolated static func otherRecordLine(_ other: ManagedDeviceInfo, current: ManagedDeviceInfo?,
+                                            currentConnection: String?) -> String {
+        let contact = { (info: ManagedDeviceInfo) -> String in
+            let text = DateFormatting.short(info.lastContact ?? info.lastContactTime ?? info.reportDate)
+            return text == "—" ? "no last contact reported" : "last contact \(text)"
+        }
+        let name = other.name.flatMap { $0.isEmpty ? nil : "“\($0)”, " } ?? ""
+        let first = "This is the other record: \(name)\(contact(other))."
+        guard let current else { return first }
+        let stays = current.connectionID == other.connectionID || currentConnection == nil
+            ? "The current record (\(contact(current))) stays."
+            : "The current record on “\(currentConnection ?? "")” stays."
+        return first + " " + stays
     }
 
     /// A removal's confirmation tied to its connection (JTKit 2.0.0), as

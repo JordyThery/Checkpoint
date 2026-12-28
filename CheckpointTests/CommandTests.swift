@@ -734,7 +734,7 @@ struct CommandLogTests {
     @Test("A failed command is a failed Action entry")
     func failedEntry() async throws {
         let harness = CommandHarness(commandServer { request in
-            request.path.hasSuffix("/erase") ? .json(500, "{}") : nil
+            request.path.hasSuffix("/erase") ? .json(400, #"{"errors":[{"code":"INVALID","description":"Refused"}]}"#) : nil
         })
         await harness.send(.wipeMobile, [Devices.mobile()])
         let action = try #require(harness.actions.only)
