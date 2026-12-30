@@ -78,7 +78,6 @@ struct DeviceDetailView: View {
     }
 
     /// The per-device MDM reads that failed, as `appleReadErrors`.
-    /// The failure alert's title for the action that failed.
     @State private var mdmReadErrors: [MDMRead: String] = [:]
     /// True while the declarative status is read, so the row shows progress,
     /// not "Not reported".
@@ -260,7 +259,12 @@ struct DeviceDetailView: View {
                     .font(.callout)
                 }
             }
-            Section(mdmSectionTitle) { mdmContent }
+            Section(mdmSectionTitle) {
+                mdmContent
+                // whatever the finding says, so the row's count under
+                // “couldn’t be read” is explained
+                if let note = report.unreadConnectionsNote { WarningLabel(note) }
+            }
             // Apple's built-in management takes no record changes, so its
             // records get the reporting section alone; its commands go
             // through Apple Business, with the Apple actions above.
@@ -308,7 +312,7 @@ struct DeviceDetailView: View {
         // Keyed on resolution as well as the serial: a row selected while its
         // lookup is still running resolves without changing serial, and the
         // fetch must re-run once there is a record to fetch detail for.
-        .task(id: "\(report.serial)|\(report.abm.value != nil)|\(report.mdm.value?.recordID ?? "")|\(readAttempt)") {
+        .task(id: "\(report.serial)|\(report.abm.value != nil)|\(report.mdm.value?.recordID ?? "")|\(readAttempt)|\(model.readsRefusedAfterEdit(report))") {
             await loadDeviceDetail()
         }
         // Kept out of loadDeviceDetail: it is server-wide, cached for the
@@ -583,7 +587,10 @@ struct DeviceDetailView: View {
     /// is better spent on the reads it does.
     private var historyDisclosure: some View {
         DisclosureGroup("History", isExpanded: $historyExpanded) {
-            if let message = appleReadErrors[.history], historyEvents.isEmpty {
+            if let refusal = model.appleReadRefusal(for: report) {
+                // also over events read before the organization was edited
+                readFailure(refusal, alignment: .leading, retry: false)
+            } else if let message = appleReadErrors[.history], historyEvents.isEmpty {
                 readFailure(message, alignment: .leading)
             } else if isLoadingHistory && historyEvents.isEmpty {
                 ProgressView().accessibilityLabel("In progress").controlSize(.small)
@@ -633,12 +640,17 @@ struct DeviceDetailView: View {
             Text(report.serial).font(.caption).foregroundStyle(.secondary)
                 .padding([.horizontal, .top], 20)
             Form {
-                ForEach(historyEvents) { event in
-                    historyRow(event, withTime: true)
-                }
-                if historyNextCursor != nil {
-                    Button("Load Earlier Events") { Task { await loadHistory() } }
-                        .disabled(isLoadingHistory)
+                if let refusal = model.appleReadRefusal(for: report) {
+                    // the organization was edited while the sheet was open
+                    readFailure(refusal, alignment: .leading, retry: false)
+                } else {
+                    ForEach(historyEvents) { event in
+                        historyRow(event, withTime: true)
+                    }
+                    if historyNextCursor != nil {
+                        Button("Load Earlier Events") { Task { await loadHistory() } }
+                            .disabled(isLoadingHistory)
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -1528,6 +1540,7 @@ struct DeviceDetailView: View {
         schoolDetails = nil
         compliance = nil
         activationLock = nil
+        appleDetail = nil
         appleReadErrors = [:]
         mdmReadErrors = [:]
         isLoadingDDM = false
@@ -1568,7 +1581,6 @@ struct DeviceDetailView: View {
             }
             return
         }
-        appleDetail = nil
         if report.mdm.value?.managedByApple == true {
             do {
                 let detail = try await model.appleManagementDetail(for: report)
@@ -1710,10 +1722,8 @@ struct DeviceDetailView: View {
         if let info = report.mdm.value, !info.managedByApple {
             recordMenuItems(info, into: &actions)
         }
-        for other in report.otherRecords {
-            let product = model.connection(for: other)?.product ?? .jamfPro
-            let place = model.connection(for: other)?.displayName ?? "another connection"
-            actions.otherRecords.append(DeviceMenuItem(id: String(describing: other.key), title: "\(product.removeRecordAction) on \(place)",
+        for (other, title) in zip(report.otherRecords, model.otherRecordMenuTitles(report.otherRecords)) {
+            actions.otherRecords.append(DeviceMenuItem(id: String(describing: other.key), title: title,
                                                        isDestructive: true, action: { pending = .removeOtherRecord(other) }))
         }
         if report.mdm.value != nil {
@@ -1890,14 +1900,12 @@ struct DeviceDetailView: View {
                 try await operation()
                 // In the window's status bar, not a pop-up to dismiss.
                 if let successMessage { model.report(successMessage, for: [report.serial]) }
-            } catch where Stopping.isStop(error) {
-                // Stopped by the user: said in the status bar, not as a failure
-                // and not as done.
-                model.report(describe(error), incomplete: true, for: [report.serial])
             } catch {
-                // shown by the window: kept when another device is selected meanwhile
-                model.actionFailure = ActionFailure(error, title: failure)
-                model.report(describe(error), failed: true, for: [report.serial])
+                // Stopped by the user: said in the status bar only. Anything
+                // else also in the window's alert, kept when another device
+                // is selected meanwhile.
+                if !Stopping.isStop(error) { model.actionFailure = ActionFailure(error, title: failure) }
+                model.report(error, for: [report.serial])
             }
             isWorking = false
             syncSelections()

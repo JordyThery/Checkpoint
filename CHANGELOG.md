@@ -1,21 +1,31 @@
 # Changelog
 
-## Unreleased
+## 2.14.2 — 2026-12-30
 
-- Switching Demo Mode while devices are being read or an action runs no longer quits the app; Checkpoint asks you to wait until it has finished.
-- With All Connections, a device found on one connection while another couldn’t be read is no longer reported as a mismatch or as consistent. Its finding says which connection couldn’t be read, it counts among the devices that couldn’t be read, and Look Up Failed Again reads it again. With one connection, a failed read shows as such instead of Apple’s built-in device management record.
-- Look Up Failed Again, and the refresh after an action, no longer report a device whose Apple organization couldn’t be read as not being in any Apple organization.
-- With All Connections, a device moved from Jamf Pro to Jamf School, Intune or another service is no longer reported as assigned to the Jamf Pro connection it left.
-- A lookup of fewer than 15 devices asks Apple again when the organization was last read more than 5 minutes earlier, so a recent reassignment shows. When results come from an earlier read of the whole organization, the status bar says when it was read.
-- When Intune or Jamf Pro holds two records for one serial number, the one heard from last is shown and the other is listed in the inspector under “Another Record on …”, where it can be deleted. Previously whichever the server listed first was shown, and commands could go to an old record. Such a record is never part of Remove Stale Records: the device’s finding says that the connection holds more than one record for it. The filter for such devices is now “More than one MDM record”.
-- Import Serial Numbers keeps the first serial number of a file saved as “CSV UTF-8” by Excel, reads tab-separated files, and says how many lines without a serial number were skipped.
-- After a connection or Apple organization is changed to another server or account, its devices looked up before the change are no longer read in the inspector, and Assign, Unassign, Release and migrations wait until you look them up again, also when the results were brought back with Undo Clear. A device whose Apple organization was removed is no longer read from another organization.
-- A command that reached Jamf Pro, Jamf School or Intune but got a server error, timed out or lost its connection is now shown as “Not Confirmed”, as for Apple Business, instead of “Couldn’t Send”: it may have been sent, so check the device before sending it again. The activity log lists it as a warning.
-- After a Lost Mode command that ended in an error or wasn’t confirmed, the device’s Lost Mode state is unknown until it’s looked up again, so no Lost Mode command is dimmed by an outdated state.
-- The refresh after an action no longer replaces a device’s Apple data with an older read of the organization, and a device Apple no longer holds (released since that read, for example) no longer comes back from it.
+**Findings**
+
+- With All Connections, a device found on one connection while another couldn’t be read is no longer reported as a mismatch or as consistent. The inspector names the connection that couldn’t be read, and Look Up Failed Again reads it again.
+- A device moved from Jamf Pro to another service is no longer reported as assigned to the Jamf Pro connection it left.
+- Look Up Failed Again, and the refresh after an action, no longer report a device as not being in any Apple organization when its organization couldn’t be read.
+- When Intune or Jamf Pro holds two records for one serial number, the one heard from last is shown. The other is in the inspector under “Another Record on …”, where it can be deleted, and is never part of Remove Stale Records. The Device menu has it under Remove Another Record. The filter for these devices is now “More than one MDM record”.
+
+**Apple data**
+
+- A lookup or Look Up Failed Again of fewer than 15 devices asks Apple again when the organization was last read more than 5 minutes earlier. The status bar says when the results come from an earlier read.
+- The refresh after an action no longer replaces a device’s Apple data with an older read, or brings back a device Apple no longer holds.
+
+**Commands and actions**
+
+- A command to Jamf Pro, Jamf School or Intune that got a server error, timed out or lost its connection is shown as “Not Confirmed” instead of “Couldn’t Send”: it may have been sent, so check the device before sending it again. It has a warning symbol; a failed action has a red cross.
+- After a Lost Mode command that failed or wasn’t confirmed, the device’s Lost Mode state is unknown until it’s looked up again.
+- After a connection or Apple organization is changed to another server or account, devices looked up before the change take no Apple action and aren’t read in the inspector until you look them up again, also after Undo Clear. Details read before the change are no longer shown.
 - The confirmation for deleting another record of a device says which record it is, with its last contact, and that the current record stays.
-- Undo Clear no longer brings back results after Demo Mode was switched on or off; the status bar says why.
-- Import Serial Numbers splits each line on whichever separator comes first: a comma, semicolon or tab.
+- Removing several devices from their PreStage no longer says that they’re added to another one.
+
+**Import, Demo Mode and connections**
+
+- Import Serial Numbers reads tab-separated files, keeps the first serial number of a file saved as “CSV UTF-8” by Excel, and says how many lines without a serial number were skipped, or why the file couldn’t be opened.
+- Demo Mode can’t be switched while devices are being read or an action runs; before, this could quit the app. Undo Clear no longer brings back results from before the switch.
 - A server address with a username or password in it is refused in Settings › Connections, and the activity log no longer shows that part of an address.
 
 ## 2.14.1 — 2026-12-18

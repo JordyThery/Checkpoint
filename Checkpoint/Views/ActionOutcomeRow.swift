@@ -1,6 +1,28 @@
 import JTKit
 import SwiftUI
 
+/// A status that needs attention, with its own symbol
+/// (`StatusMessage.indicator`): a red cross for an action that failed, which
+/// VoiceOver reads as "Failed", or the warning triangle, for example for a
+/// command that may have been sent; that text says "Not Confirmed" itself.
+struct ProblemLabel: View {
+    private let isFailure: Bool
+    private let text: String
+
+    init(_ status: LookupModel.StatusMessage, text: String) {
+        isFailure = status.indicator == .failure
+        self.text = text
+    }
+
+    var body: some View {
+        if isFailure {
+            Label { Text(text) } icon: { StatusIndicator.failure.icon }
+        } else {
+            WarningLabel(text)
+        }
+    }
+}
+
 /// The last action's outcome, in the inspector that started it, in the
 /// status bar's words. Not announced here: the status bar already says it
 /// to VoiceOver once.
@@ -8,8 +30,8 @@ struct ActionOutcomeRow: View {
     let outcome: LookupModel.StatusMessage
 
     var body: some View {
-        if outcome.failed {
-            WarningLabel(outcome.text)
+        if outcome.failed || outcome.unconfirmed {
+            ProblemLabel(outcome, text: outcome.text)
                 .textSelection(.enabled)
         } else if outcome.incomplete {
             // sent but not finished (a device hasn't answered), or stopped:
@@ -62,7 +84,8 @@ struct WorkingOverlay: View {
 #Preview {
     Form {
         Section { ActionOutcomeRow(outcome: .init(text: "Send Blank Push: sent to ZZDEMOM01QW in Jamf Pro.")) }
-        Section { ActionOutcomeRow(outcome: .init(text: "Jamf Pro refused the request.", failed: true)) }
+        Section { ActionOutcomeRow(outcome: .init(text: "Jamf Pro refused the request.", failed: true, origin: ["ZZDEMOM01QW"])) }
+        Section { ActionOutcomeRow(outcome: .init(text: "Update Inventory Not Confirmed. It may have been sent.", unconfirmed: true)) }
         Section { ActionOutcomeRow(outcome: .init(text: "Wipe Device: 1 waiting for the device.", incomplete: true)) }
     }
     .formStyle(.grouped)

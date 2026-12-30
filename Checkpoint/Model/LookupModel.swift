@@ -66,6 +66,9 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
     /// The record is the device's working one, so it is never a stale
     /// cleanup candidate.
     case waitingInSetup
+    /// Waiting in Setup Assistant too, but a connection couldn't be read:
+    /// the finding stands, and the reason says that the rest isn't settled.
+    case waitingInSetupUnverified(String)
     /// The signals disagree, or cannot settle it, and the reason says why.
     case unverified(String)
 
@@ -84,6 +87,8 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
             "Unassigned in Apple, yet has an MDM record"
         case .waitingInSetup:
             "Waiting in Setup Assistant"
+        case .waitingInSetupUnverified(let reason):
+            "Waiting in Setup Assistant. \(reason)"
         case .unverified(let reason):
             reason
         }
@@ -93,10 +98,17 @@ nonisolated enum MDMVerdict: Hashable, Sendable {
     /// badge for what could not be settled.
     var isFinding: Bool {
         switch self {
-        case .assignedElsewhere, .staleElsewhere, .moreThanOneRecord, .unassignedWithRecords, .waitingInSetup: true
+        case .assignedElsewhere, .staleElsewhere, .moreThanOneRecord, .unassignedWithRecords, .waitingInSetup,
+             .waitingInSetupUnverified: true
         case .consistent, .unverified: false
         }
     }
+}
+
+/// A whole-organization read rows came from, and when it was made.
+nonisolated struct OrganizationRead: Hashable, Sendable {
+    let name: String
+    let date: Date
 }
 
 struct DeviceReport: Identifiable, Sendable {
@@ -112,11 +124,20 @@ struct DeviceReport: Identifiable, Sendable {
     /// See `MDMVerdict`. Nil for a single-connection lookup, a device with no
     /// records, or one in no configured Apple organization.
     var mdmVerdict: MDMVerdict?
-    /// Connections whose read failed for this device while another one had
-    /// a record (a lookup across several connections): the row's records may
-    /// be incomplete, so its finding is unverified and Look Up Failed Again
-    /// reads it.
+    /// Connections whose read failed for this device in a lookup across
+    /// several connections: the row's records may be incomplete, so the
+    /// inspector names them and Look Up Failed Again reads the row.
     var unreadConnections: [String] = []
+
+    /// The inspector's line naming them, whatever the row's finding is.
+    var unreadConnectionsNote: String? {
+        guard !unreadConnections.isEmpty else { return nil }
+        return "Couldn’t read \(unreadConnections.formatted(.list(type: .and))), so a record there isn’t shown."
+    }
+
+    /// The whole-organization reads this row's Apple side came from, for the
+    /// status bar; empty when Apple was asked for the row itself.
+    var appleReads: [UUID: OrganizationRead] = [:]
     /// When each Apple organization last answered for this device, found or
     /// not: the time of the organization's read the answer came from, or of
     /// the lookup that asked Apple itself. A refresh never puts an older
@@ -598,8 +619,9 @@ final class LookupModel {
     @ObservationIgnored var appleCommandStop: (() -> Void)?
     /// Connections edited (or their key changed) since the rows were looked
     /// up: a command through Apple Business for those rows is refused until
-    /// they are looked up again. Emptied by each lookup.
-    @ObservationIgnored var editedConnections: Set<UUID> = []
+    /// they are looked up again. Emptied by each lookup. Observed: the
+    /// inspector drops what it read before the edit.
+    var editedConnections: Set<UUID> = []
     /// How often each connection was edited this session (a rename not
     /// counted): lets Undo Clear tell whether rows from before a Clear were
     /// read from the connection as it is now (`clearedRows()`).
@@ -871,6 +893,8 @@ final class LookupModel {
         appleManagedStates = appleManagedStates.filter { $0.key.connectionID != id }
         appleDetailsMissing = appleDetailsMissing.filter { $0.connectionID != id }
         appleDetailsUnavailable = appleDetailsUnavailable.filter { $0.connectionID != id }
+        // a later read never joins one still running on the old account
+        appleDetailReads = appleDetailReads.filter { $0.key.connectionID != id }
         editedConnections.insert(id)
         editCounts[id, default: 0] += 1
         guard let jamf = jamfClients.removeValue(forKey: id)?.client else { return }
@@ -1250,8 +1274,12 @@ final class LookupModel {
     struct StatusMessage: Equatable {
         let id = UUID()
         let text: String
-        /// An action that failed: shown with a warning symbol (its alert shows too).
+        /// An action that failed (its alert shows too), or a lookup with
+        /// devices that couldn't be read.
         var failed = false
+        /// The server didn't confirm a command, so it may have been sent:
+        /// shown with a warning symbol, never as failed or as a success.
+        var unconfirmed = false
         /// Not finished, not failed: a device hasn't answered yet, or a run
         /// was stopped. Never shown as a success.
         var incomplete = false
@@ -1259,6 +1287,15 @@ final class LookupModel {
         /// nil for anything else (a lookup's count). That inspector shows it
         /// too while the same devices are selected.
         var origin: Set<String>?
+
+        /// The symbol beside it: the failure cross only for an action that
+        /// failed. A command that may have been sent, and a lookup with
+        /// devices that couldn't be read, get the warning triangle.
+        var indicator: StatusIndicator {
+            if unconfirmed { return .warning }
+            if failed { return origin == nil ? .warning : .failure }
+            return incomplete ? .neutral : .success
+        }
     }
 
     private(set) var statusMessage: StatusMessage?
@@ -1267,6 +1304,20 @@ final class LookupModel {
     ///   inspector can show the outcome too.
     func report(_ message: String, failed: Bool = false, incomplete: Bool = false, for serials: [String]? = nil) {
         statusMessage = StatusMessage(text: message, failed: failed, incomplete: incomplete, origin: serials.map(Set.init))
+    }
+
+    /// An action that ended in an error: stopped by the user, a command the
+    /// server didn't confirm (its title says so, on screen and to
+    /// VoiceOver), or a failure.
+    func report(_ error: any Error, for serials: [String]) {
+        let origin = Set(serials)
+        if Stopping.isStop(error) {
+            statusMessage = StatusMessage(text: describe(error), incomplete: true, origin: origin)
+        } else if let unconfirmed = error as? UnconfirmedCommand {
+            statusMessage = StatusMessage(text: "\(unconfirmed.title). \(unconfirmed.message)", unconfirmed: true, origin: origin)
+        } else {
+            statusMessage = StatusMessage(text: describe(error), failed: true, origin: origin)
+        }
     }
 
     /// The last outcome, when it came from an action on exactly these devices.
@@ -1379,6 +1430,50 @@ final class LookupModel {
     /// Unassign, Release and migrations wait for a new lookup, as commands do.
     nonisolated static func editedOrganizationActionMessage(_ name: String) -> String {
         "“\(name)” has changed since the lookup. Look up again before acting on its devices."
+    }
+
+    /// The inspector's Apple reads (AppleCare, Activation Lock, history,
+    /// Apple Device Management) after the device's organization was edited in
+    /// place: refused until the row is looked up again, since the account
+    /// saved now may be another one. Nil when they may run.
+    func appleReadRefusal(for report: DeviceReport) -> String? {
+        guard let info = report.abm.value, let org = readOrganization(of: info),
+              editedConnections.contains(org.id) else { return nil }
+        return Self.editedOrganizationReadMessage(org.displayName)
+    }
+
+    /// Whether an inspector read of this device is refused after an edit:
+    /// what it loaded before the edit is dropped then.
+    func readsRefusedAfterEdit(_ report: DeviceReport) -> Bool {
+        if appleReadRefusal(for: report) != nil { return true }
+        do { try refuseReadsAfterEdit(report) } catch { return true }
+        return false
+    }
+
+    /// The organization a row's Apple reads go to: the one it was found in,
+    /// or the one in scope for a row that names none.
+    private func readOrganization(of info: ABMInfo) -> ABMConfig? {
+        guard let id = info.orgID else { return referenceABMOrg }
+        return abmOrgs.first { $0.id == id }
+    }
+
+    /// How often the organization was edited, taken before a read
+    /// (`refuseAppleRead(of:since:)`).
+    private func editCount(of info: ABMInfo) -> Int {
+        readOrganization(of: info).flatMap { editCounts[$0.id] } ?? 0
+    }
+
+    /// Throws when the row's organization was edited since its lookup, or
+    /// while the read ran: that answer is the old account's, also when a new
+    /// lookup has started meanwhile.
+    private func refuseAppleRead(of info: ABMInfo, since count: Int) throws {
+        guard let org = readOrganization(of: info),
+              editedConnections.contains(org.id) || editCounts[org.id, default: 0] != count else { return }
+        throw ActionError(message: Self.editedOrganizationReadMessage(org.displayName))
+    }
+
+    nonisolated static func editedOrganizationReadMessage(_ name: String) -> String {
+        "“\(name)” has changed since the lookup. Look up again to read its devices."
     }
 
     nonisolated static func editedConnectionReadMessage(_ name: String) -> String {
@@ -1510,6 +1605,7 @@ final class LookupModel {
         // status bar says when (`snapshotReadSummary`).
         snapshotReads = context.abmOrgs.compactMap { org in org.snapshot.map { (org.name, $0.capturedAt) } }
         let answerTimes = Self.appleAnswerTimes(context)
+        let organizationReads = Self.organizationReads(context)
         typealias RowResult = (String, FetchState<ABMInfo>, FetchState<ManagedDeviceInfo>, [ManagedDeviceInfo], MDMVerdict?, [String])
         await withTaskGroup(of: RowResult.self) { group in
             var pending = serials.makeIterator()
@@ -1527,6 +1623,7 @@ final class LookupModel {
                 if let index = reports.firstIndex(where: { $0.serial == serial }) {
                     reports[index].abm = abmState
                     reports[index].appleAnswerTimes = Self.answerTimes(after: abmState, earlier: [:], read: answerTimes)
+                    reports[index].appleReads = organizationReads
                     reports[index].mdm = mdmState
                     reports[index].otherRecords = others
                     reports[index].mdmVerdict = verdict
@@ -1554,6 +1651,11 @@ final class LookupModel {
     /// Reads the rows that couldn't be read again, and only those: the
     /// others keep what was read, and Apple's per-minute limit isn't spent
     /// on them.
+    ///
+    /// Apple's side follows a lookup's rule for as many devices: fewer than
+    /// `snapshotThreshold` are asked of Apple again once the organization's
+    /// read is older than `snapshotReuseAge`; more may use the earlier read,
+    /// and then the status bar says when it was made.
     func lookUpFailedAgain() async {
         let serials = failedSerials
         guard !serials.isEmpty, !isBusy else { return }
@@ -1561,10 +1663,29 @@ final class LookupModel {
         statusMessage = nil
         completedLookups = 0
         totalLookups = serials.count
-        await refreshRows(serials, countsProgress: true)
+        await refreshRows(serials, countsProgress: true, reusesAnyRead: serials.count >= Self.snapshotThreshold)
+        updateSnapshotReads()
         totalLookups = 0
         isLoading = false
         reportFailedRows()
+    }
+
+    /// The organization reads the rows now come from, the oldest of each.
+    private func updateSnapshotReads() {
+        var oldest: [UUID: OrganizationRead] = [:]
+        for (org, read) in reports.flatMap(\.appleReads) where read.date < oldest[org]?.date ?? .distantFuture {
+            oldest[org] = read
+        }
+        snapshotReads = oldest.values.sorted { $0.name < $1.name }.map { ($0.name, $0.date) }
+    }
+
+    /// The whole-organization reads a lookup or refresh takes rows from.
+    private static func organizationReads(_ context: LookupContext) -> [UUID: OrganizationRead] {
+        var reads: [UUID: OrganizationRead] = [:]
+        for org in context.abmOrgs {
+            if let snapshot = org.snapshot { reads[org.id] = OrganizationRead(name: org.name, date: snapshot.capturedAt) }
+        }
+        return reads
     }
 
     /// Reads the affected devices again, with Apple's serial number filter,
@@ -1574,7 +1695,11 @@ final class LookupModel {
     /// The devices' records are read again; the servers' lists are reused
     /// from the lookup, since no action changes them. The one exception is
     /// PreStage scope, which `prestageScopeChanged` re-reads.
-    func refreshRows(_ serials: [String], prestageScopeChanged: Bool = false, countsProgress: Bool = false) async {
+    ///
+    /// - Parameter reusesAnyRead: an organization's read is reused whatever
+    ///   its age, as after an action; false reuses only a recent one.
+    func refreshRows(_ serials: [String], prestageScopeChanged: Bool = false, countsProgress: Bool = false,
+                     reusesAnyRead: Bool = true) async {
         // The organizations those devices were found in. A refresh after an
         // action need not search the others: nothing happened to them, and
         // each read spends that organization's per-minute limit.
@@ -1594,8 +1719,10 @@ final class LookupModel {
             orgs: orgs,
             connections: connections,
             refreshing: true,
+            reusesAnyRead: reusesAnyRead,
             prestageScopeChanged: prestageScopeChanged
         )
+        let organizationReads = Self.organizationReads(context)
         // The time of each organization's read this refresh reuses.
         let snapshotTimes = Dictionary(context.abmOrgs.compactMap { org in org.snapshot.map { (org.id, $0.capturedAt) } },
                                        uniquingKeysWith: { first, _ in first })
@@ -1612,8 +1739,13 @@ final class LookupModel {
             // since) doesn't come back from the older read.
             let outdated = Self.outdatedOrganizations(for: row, snapshotTimes: snapshotTimes)
             let abmState: FetchState<ABMInfo>
+            // an organization whose older read is passed over keeps what the
+            // row already came from
+            var appleReads = organizationReads.filter { !outdated.contains($0.key) }
+                .merging(row.appleReads.filter { outdated.contains($0.key) }) { new, _ in new }
             if Self.keepsAppleData(row.abm, snapshotTimes: snapshotTimes) {
                 abmState = row.abm
+                appleReads = row.appleReads
             } else if outdated.isEmpty {
                 abmState = await Self.fetchABM(context: context, serial: serial)
             } else {
@@ -1631,6 +1763,7 @@ final class LookupModel {
             guard let index = reports.firstIndex(where: { $0.serial == serial }) else { continue }
             reports[index].abm = abmState
             reports[index].appleAnswerTimes = answered
+            reports[index].appleReads = appleReads
             reports[index].mdm = resolved.mdm
             reports[index].otherRecords = resolved.others
             reports[index].mdmVerdict = resolved.verdict
@@ -2343,9 +2476,11 @@ final class LookupModel {
     /// - Throws: when Apple can't be read; the inspector shows it rather
     ///   than "No coverage found".
     func appleCareCoverage(for report: DeviceReport) async throws -> [AppleCareCoverage]? {
-        guard let info = report.abm.value, !info.coverageLoaded, !info.isReleased,
-              let abm = clientForOrg(of: info) else { return nil }
-        return try await abm.appleCareCoverage(serial: report.serial)
+        guard let info = report.abm.value else { return nil }
+        let edits = editCount(of: info)
+        try refuseAppleRead(of: info, since: edits)
+        guard !info.coverageLoaded, !info.isReleased, let abm = clientForOrg(of: info) else { return nil }
+        return try await unlessEdited(info, since: edits) { try await abm.appleCareCoverage(serial: report.serial) }
     }
 
     /// Whether the device is Activation Locked, and by whom.
@@ -2358,9 +2493,11 @@ final class LookupModel {
     /// Nil when the organization won't say (Apple's documented server error
     /// for an internal lock state); throws when Apple can't be read.
     func activationLock(for report: DeviceReport) async throws -> ABMActivationLock? {
-        guard let info = report.abm.value, !info.isReleased,
-              let abm = clientForOrg(of: info) else { return nil }
-        let lock = try await abm.activationLock(serial: report.serial)
+        guard let info = report.abm.value else { return nil }
+        let edits = editCount(of: info)
+        try refuseAppleRead(of: info, since: edits)
+        guard !info.isReleased, let abm = clientForOrg(of: info) else { return nil }
+        let lock = try await unlessEdited(info, since: edits) { try await abm.activationLock(serial: report.serial) }
         // kept a few minutes for a Wipe confirmation (`recentActivationLock`)
         activationLockReads[Self.activationLockKey(report)] = (lock, Date())
         return lock
@@ -2380,14 +2517,17 @@ final class LookupModel {
     /// costs one request against the same per-minute budget the coverage and
     /// Activation Lock reads already draw on.
     func deviceHistory(for report: DeviceReport, cursor: String? = nil) async throws -> ABMAuditPage? {
-        guard supportsDeviceHistory(for: report),
-              let info = report.abm.value,
-              let abm = clientForOrg(of: info) else { return nil }
+        guard let info = report.abm.value else { return nil }
+        let edits = editCount(of: info)
+        try refuseAppleRead(of: info, since: edits)
+        guard supportsDeviceHistory(for: report), let abm = clientForOrg(of: info) else { return nil }
         // From the day the device joined the organization; a device whose
         // added date is unknown still gets a year of history.
         let start = info.device.addedToOrgDateTime.flatMap(DateFormatting.parseISO)
             ?? Date().addingTimeInterval(-365 * 24 * 3600)
-        return try await abm.auditEvents(serial: report.serial, start: start, end: Date(), cursor: cursor)
+        return try await unlessEdited(info, since: edits) {
+            try await abm.auditEvents(serial: report.serial, start: start, end: Date(), cursor: cursor)
+        }
     }
 
     /// The management state of a device under Apple's built-in management,
@@ -2400,8 +2540,10 @@ final class LookupModel {
     /// unknown and reads `appleDetailUnavailableMessage(for:)`.
     func appleManagementDetail(for report: DeviceReport) async throws -> ABMManagedDeviceDetail? {
         guard let info = report.mdm.value, info.managedByApple,
-              let abmInfo = report.abm.value,
-              let abm = clientForOrg(of: abmInfo) else { return nil }
+              let abmInfo = report.abm.value else { return nil }
+        let edits = editCount(of: abmInfo)
+        try refuseAppleRead(of: abmInfo, since: edits)
+        guard let abm = clientForOrg(of: abmInfo) else { return nil }
         let key = info.key
         let read: Task<ABMManagedDeviceDetail?, any Error>
         if let running = appleDetailReads[key] {
@@ -2416,15 +2558,18 @@ final class LookupModel {
             detail = try await read.value
         } catch is ABM.ManagedDetailsUnavailable {
             if appleDetailReads[key] == read { appleDetailReads[key] = nil }
+            try refuseAppleRead(of: abmInfo, since: edits)
             appleManagedStates[key] = nil
             appleDetailsMissing.remove(key)
             appleDetailsUnavailable.insert(key)
             throw AppleDetailUnavailable(message: Self.appleDetailUnavailableMessage(for: info.kind))
         } catch {
             if appleDetailReads[key] == read { appleDetailReads[key] = nil }
+            try refuseAppleRead(of: abmInfo, since: edits)
             throw error
         }
         if appleDetailReads[key] == read { appleDetailReads[key] = nil }
+        try refuseAppleRead(of: abmInfo, since: edits)
         appleManagedStates[key] = detail
         appleDetailsUnavailable.remove(key)
         if let detail, let orgID = info.connectionID { settleAppleLock(detail, orgID: orgID, serial: report.serial) }
@@ -2447,6 +2592,20 @@ final class LookupModel {
     struct AppleDetailUnavailable: LocalizedError {
         let message: String
         var errorDescription: String? { message }
+    }
+
+    /// Runs an Apple read, and refuses its answer or its error when the
+    /// organization was edited meanwhile.
+    private func unlessEdited<Value>(_ info: ABMInfo, since count: Int, _ read: () async throws -> Value) async throws -> Value {
+        let value: Value
+        do {
+            value = try await read()
+        } catch {
+            try refuseAppleRead(of: info, since: count)
+            throw error
+        }
+        try refuseAppleRead(of: info, since: count)
+        return value
     }
 
     /// The client for the organization a device was found in, falling back to
@@ -3643,14 +3802,16 @@ final class LookupModel {
         orgs: [ABMConfig]? = nil,
         connections: [MDMConnection]? = nil,
         refreshing: Bool = false,
+        reusesAnyRead: Bool = false,
         prestageScopeChanged: Bool = false
     ) async -> LookupContext {
         let deviceCount = serials.count
         var context = LookupContext()
         context.skipsCoverage = refreshing
         // One entry per organization being read. A snapshot already in hand
-        // answers instantly, so a bulk lookup and a refresh use it whatever
-        // its age; a smaller lookup only while it is recent (`snapshotReuseAge`).
+        // answers instantly, so a bulk lookup and the refresh after an action
+        // (`reusesAnyRead`) use it whatever its age; a smaller lookup only
+        // while it is recent (`snapshotReuseAge`).
         // Reading one is worth it when asking per device would be slower, or
         // when several organizations are in play, where asking per device
         // would mean asking each of them in turn.
@@ -3672,12 +3833,12 @@ final class LookupModel {
             makeABMClient(for: org).map { (org: org, client: $0) }
         }
         // A small lookup asks Apple rather than trust an older read; a bulk
-        // lookup and a refresh keep using it (a refresh after an Apple write
+        // lookup and the refresh after an action keep using it (a refresh after an Apple write
         // has none: the write discards it).
         let now = appleNow
         let usableSnapshot = { (org: ABMConfig) -> ABMSnapshot? in
             guard let snapshot = self.cachedSnapshot(for: org) else { return nil }
-            if !readInBulk, !refreshing, now.timeIntervalSince(snapshot.capturedAt) > Self.snapshotReuseAge { return nil }
+            if !readInBulk, !reusesAnyRead, now.timeIntervalSince(snapshot.capturedAt) > Self.snapshotReuseAge { return nil }
             return snapshot
         }
         let needSnapshots = readInBulk
@@ -4278,7 +4439,11 @@ final class LookupModel {
         guard !records.isEmpty else {
             // No record anywhere. A failure outranks not-found, because "no
             // record" must not be claimed while a connection went unread.
-            for (_, state) in states { if case .failed = state { return (state, [], nil, []) } }
+            let unread = context.readsAllConnections
+                ? states.filter { if case .failed = $0.state { true } else { false } }
+                    .map { context.connectionNames[$0.connectionID] ?? "another connection" }
+                : []
+            for (_, state) in states { if case .failed = state { return (state, [], nil, unread) } }
             for (_, state) in states { if case .notFound = state { return (state, [], nil, []) } }
             return (states.first?.state ?? .notConfigured, [], nil, [])
         }
@@ -4361,12 +4526,16 @@ final class LookupModel {
                                     unreadRecords: [String] = []) -> MDMVerdict? {
         let unread = unreadRecords + unreadEvidence.filter { !unreadRecords.contains($0) }
         guard !unread.isEmpty else { return verdict }
-        let reason = MDMVerdict.unverified("Couldn’t read \(unread.formatted(.list(type: .and))), so this can’t be settled")
+        let reason = "Couldn’t read \(unread.formatted(.list(type: .and))), so this can’t be settled"
         switch verdict {
         case .assignedElsewhere, .staleElsewhere:
-            return reason
+            return .unverified(reason)
         case .consistent where !unreadRecords.isEmpty:
-            return reason
+            return .unverified(reason)
+        case .waitingInSetup where !unreadRecords.isEmpty:
+            // Jamf Pro says so itself, so the finding stands; that the rest
+            // is consistent isn't known.
+            return .waitingInSetupUnverified(reason)
         default:
             return verdict
         }

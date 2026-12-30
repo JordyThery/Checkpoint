@@ -19,7 +19,6 @@ struct BulkActionsView: View {
     @State private var isWorking = false
     /// Check Again is reading: its button shows a spinner.
     @State private var isCheckingAgain = false
-    /// The failure alert's title for the action that failed.
     @State private var pending: PendingAction?
     /// The selection as it was when the pending dialog was asked: the dialog
     /// shows these devices and the action goes to them, even when rows load
@@ -786,8 +785,10 @@ struct BulkActionsView: View {
         switch pending {
         case .applyMDM, .unassignMDM, .release, .scheduleMigration, .updateDeadline, .cancelMigration:
             appleDialog?.dialogMessage ?? ""
-        case .applyComputerPrestage, .applyMobilePrestage:
-            "Devices are removed from their current PreStage scope and added to the selected one. Devices already in the selected PreStage, and devices of the other type, are skipped."
+        case .applyComputerPrestage:
+            LookupModel.prestageChangeMessage(to: computerPrestageSelection.appliedID)
+        case .applyMobilePrestage:
+            LookupModel.prestageChangeMessage(to: mobilePrestageSelection.appliedID)
         case .applySite:
             "Only the Jamf Pro records move to the other site. The PreStages each device can join stay the same, because they follow the ADE token that synced it."
         case .applyLocation:
@@ -956,14 +957,12 @@ struct BulkActionsView: View {
                 if let outcome = try await operation(), let message = outcome.message {
                     model.report(message, incomplete: outcome.incomplete, for: origin)
                 }
-            } catch where Stopping.isStop(error) {
-                // Stopped by the user: said in the status bar, not as a
-                // failure and not as done.
-                model.report(describe(error), incomplete: true, for: origin)
             } catch {
-                // shown by the window: kept when the selection changes meanwhile
-                model.actionFailure = ActionFailure(error, title: failure)
-                model.report(describe(error), failed: true, for: origin)
+                // Stopped by the user: said in the status bar only. Anything
+                // else also in the window's alert, kept when the selection
+                // changes meanwhile.
+                if !Stopping.isStop(error) { model.actionFailure = ActionFailure(error, title: failure) }
+                model.report(error, for: origin)
             }
             isWorking = false
         }
