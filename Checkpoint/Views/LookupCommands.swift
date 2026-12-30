@@ -123,10 +123,10 @@ enum DeviceMenuCatalog {
         Slot(id: "removeStaleRecords", title: "Remove Stale Records", isDestructive: true),
     ]
 
-    /// "View Local Administrator Password" and "Remove Other Records": one
+    /// "View Local Administrator Password" and "Remove Another Record": one
     /// item per account or record, so submenus.
     static let localAdminsTitle = "View Local Administrator Password"
-    static let otherRecordsTitle = "Remove Record on Another Connection"
+    static let otherRecordsTitle = "Remove Another Record"
 
     /// Every command Checkpoint sends, in the inspectors' order, then Check
     /// Again for the last command sent through Apple Business.
@@ -147,7 +147,7 @@ struct DeviceActions {
     var items: [String: DeviceMenuItem] = [:]
     /// One per managed local administrator account (single device).
     var localAdmins: [DeviceMenuItem] = []
-    /// One per record on another connection (single device).
+    /// One per record beside the working one (single device).
     var otherRecords: [DeviceMenuItem] = []
     /// The sections' headings, as the inspector names them ("Apple
     /// Business", "Jamf Pro"), so menu and inspector say the same.
@@ -220,7 +220,7 @@ struct DeviceCommands: Commands {
                 }
                 items(DeviceMenuCatalog.removal, in: shown)
                 Menu(DeviceMenuCatalog.otherRecordsTitle) {
-                    submenu(shown.otherRecords, empty: "No Records on Other Connections")
+                    submenu(shown.otherRecords, empty: "No Other Records")
                 }
             }
             Section(shown.commandsTitle) { items(DeviceMenuCatalog.commands, in: shown) }

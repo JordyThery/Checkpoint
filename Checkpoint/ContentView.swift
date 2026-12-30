@@ -395,9 +395,9 @@ struct ContentView: View {
                     Text(progressText).monospacedDigit()
                 } else if let status = model.statusMessage {
                     Group {
-                        if status.failed {
+                        if status.failed || status.unconfirmed {
                             // first line only: the alert has the whole text
-                            WarningLabel(String(status.text.split(separator: "\n").first ?? ""))
+                            ProblemLabel(status, text: String(status.text.split(separator: "\n").first ?? ""))
                         } else {
                             Text(status.text)
                         }
@@ -448,6 +448,7 @@ struct ContentView: View {
         HStack {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
+                .accessibilityHidden(true)
             if !model.isABMConfigured && model.mdmConnections.isEmpty {
                 Text("\(model.appleScopeLabel) and \(model.mdmScopeLabel) aren’t configured yet.")
             } else if !model.isABMConfigured {
@@ -784,8 +785,6 @@ struct ContentView: View {
         .defaultVisibility(.hidden)
     }
 
-    /// What the MDM record says the device is: name, OS, and where it is
-    /// assigned.
     /// Hardware identifiers worth a column: the Wi-Fi MAC for network
     /// allow-lists and the IMEI for carrier work. The rest stay in the
     /// inspector's Identifiers disclosure.
@@ -1084,8 +1083,21 @@ struct ContentView: View {
         return products.count == 1 ? "Open in \(products.first ?? "")" : "Open Records"
     }
 
+    /// Why the chosen file couldn't be opened; nil when the user canceled.
+    static func importFailureMessage(_ error: any Error) -> String? {
+        if (error as? CocoaError)?.code == .userCancelled || Stopping.isStop(error) { return nil }
+        return "The file couldn’t be opened. \(describe(error))"
+    }
+
     private func handleImport(_ result: Result<URL, Error>) {
-        guard case .success(let url) = result else { return }
+        let url: URL
+        switch result {
+        case .success(let chosen):
+            url = chosen
+        case .failure(let error):
+            importMessage = Self.importFailureMessage(error)
+            return
+        }
         let hasAccess = url.startAccessingSecurityScopedResource()
         defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url),
@@ -1325,7 +1337,7 @@ struct FetchText<Value: Sendable>: View {
         case .pending:
             Text("…").foregroundStyle(.secondary).accessibilityLabel("Loading")
         case .notConfigured, .notFound:
-            Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
+            Text("—").foregroundStyle(.secondary).accessibilityLabel("None")
         case .failed(let message):
             ErrorCellLabel(message: message)
         case .found(let value):
@@ -1345,7 +1357,7 @@ struct MigrationCell: View {
         case .pending:
             Text("…").foregroundStyle(.secondary).accessibilityLabel("Loading")
         case .notConfigured, .notFound:
-            Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
+            Text("—").foregroundStyle(.secondary).accessibilityLabel("None")
         case .failed(let message):
             ErrorCellLabel(message: message)
         case .found(let info):
@@ -1362,7 +1374,7 @@ struct MigrationCell: View {
                           ? "The device migrated to its assigned service."
                           : "No migration is scheduled. Apple reports a canceled migration and an unsuccessful one the same way, so this covers both. The organization assignment is unaffected.")
             } else {
-                Text("—").foregroundStyle(.tertiary).accessibilityLabel("None")
+                Text("—").foregroundStyle(.secondary).accessibilityLabel("None")
             }
         }
     }

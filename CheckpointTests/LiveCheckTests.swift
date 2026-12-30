@@ -281,6 +281,7 @@ func verdictCounts(_ reports: [DeviceReport]) -> String {
         case .moreThanOneRecord: kind = "more than one record on one connection"
         case .unassignedWithRecords: kind = "unassigned with records"
         case .waitingInSetup: kind = "waiting in Setup Assistant"
+        case .waitingInSetupUnverified: kind = "waiting in Setup Assistant, a connection unread"
         case .unverified: kind = "unverified"
         case nil: kind = "no finding"
         }

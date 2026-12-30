@@ -91,10 +91,7 @@ extension LookupModel {
     /// contact instead.
     nonisolated static func otherRecordLine(_ other: ManagedDeviceInfo, current: ManagedDeviceInfo?,
                                             currentConnection: String?) -> String {
-        let contact = { (info: ManagedDeviceInfo) -> String in
-            let text = DateFormatting.short(info.lastContact ?? info.lastContactTime ?? info.reportDate)
-            return text == "—" ? "no last contact reported" : "last contact \(text)"
-        }
+        let contact = lastContactPhrase
         let name = other.name.flatMap { $0.isEmpty ? nil : "“\($0)”, " } ?? ""
         let first = "This is the other record: \(name)\(contact(other))."
         guard let current else { return first }
@@ -102,6 +99,34 @@ extension LookupModel {
             ? "The current record (\(contact(current))) stays."
             : "The current record on “\(currentConnection ?? "")” stays."
         return first + " " + stays
+    }
+
+    /// "last contact 12 Dec 2026 at 10:02", or that none was reported.
+    nonisolated static func lastContactPhrase(_ info: ManagedDeviceInfo) -> String {
+        let text = DateFormatting.short(info.lastContact ?? info.lastContactTime ?? info.reportDate)
+        return text == "—" ? "no last contact reported" : "last contact \(text)"
+    }
+
+    /// The Device menu's item for each record beside the working one, e.g.
+    /// "Delete Record on Jamf Pro (last contact 12 Dec 2026 at 10:02)". Items
+    /// that would still read the same also say the record ID.
+    func otherRecordMenuTitles(_ records: [ManagedDeviceInfo]) -> [String] {
+        let parts = records.map { info in
+            let connection = connection(for: info)
+            return (action: "\((connection?.product ?? .jamfPro).removeRecordAction) on \(connection?.displayName ?? "another connection")",
+                    contact: Self.lastContactPhrase(info), id: info.recordID)
+        }
+        return parts.map { part in
+            let alike = parts.filter { $0.action == part.action && $0.contact == part.contact }.count > 1
+            return "\(part.action) (\(part.contact)\(alike ? ", record ID \(part.id)" : ""))"
+        }
+    }
+
+    /// What a PreStage change for several devices does; nil: no PreStage.
+    nonisolated static func prestageChangeMessage(to prestageID: String?) -> String {
+        prestageID == nil
+            ? "Devices are removed from their current PreStage scope. Devices without a PreStage, and devices of the other type, are skipped."
+            : "Devices are removed from their current PreStage scope and added to the selected one. Devices already in the selected PreStage, and devices of the other type, are skipped."
     }
 
     /// A removal's confirmation tied to its connection (JTKit 2.0.0), as
