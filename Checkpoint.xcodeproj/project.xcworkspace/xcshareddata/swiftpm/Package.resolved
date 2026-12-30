@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/JordyThery/JTKit.git",
       "state" : {
-        "revision" : "5c624df37b0456bfa59ed26b4829e01cc0033860",
-        "version" : "2.3.0"
+        "revision" : "0bcb18dccee3345122e96ac25e535e7b8ec4c904",
+        "version" : "2.3.1"
       }
     },
     {

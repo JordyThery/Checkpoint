@@ -14,7 +14,7 @@ A macOS app for Mac admins and MSPs. Enter serial numbers (typed, pasted, from a
 - Anything that changes JTKit: use `~/Developer/Apps.xcworkspace`, which builds every app against the local JTKit.
 - Never have Checkpoint open in both at the same time.
 - A planned feature (ROADMAP.md) starts only with the owner's go-ahead.
-- JTKit: minimum and resolved version 2.3.0. Task-group and `async let` children keep their result in a local and return once (swiftlang/swift#93208, Release builds): keep that shape in new children.
+- JTKit: minimum and resolved version 2.3.1. Task-group and `async let` children keep their result in a local and return once (swiftlang/swift#93208, Release builds): keep that shape in new children.
 
 ## Architecture
 
