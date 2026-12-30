@@ -12,3 +12,7 @@ Ideas and follow-ups that need the owner’s go-ahead before they’re built. Ea
 - **A released device’s finding.** The finding reads “Unassigned in Apple, yet has an MDM record”, next to the badge “Released”. For a released device it could say “Released in Apple, yet has an MDM record”. Waits because it is cosmetic: the finding and its filter are right.
 - **Apple’s values in capitals.** The inspector shows some of Apple’s values as they arrive, such as RESELLER for the purchase source and MIDNIGHT for the color. Show the known ones as words (“Reseller”, “Midnight”) and an unknown one as it is. Waits for a list of the values Apple documents.
 - **The serial number field in a small window.** With the inspector open in a narrow window, the buttons beside the field leave it little room. The buttons could move below the field or into a menu when the window is narrow. Waits because it changes the main window’s layout.
+
+## Commands
+
+- **An Apple Business command with a failed and an unconfirmed device.** When a command through Apple Business goes to several devices, one fails and another isn’t confirmed, the result shows as failed. For Jamf Pro, Jamf School and Intune, “Not Confirmed” is shown instead, because the command may have been sent. Do the same for Apple Business. Waits for a later version: it has always worked this way there, and each device’s own result is already listed.
