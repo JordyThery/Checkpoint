@@ -10,7 +10,7 @@ A macOS app for Mac admins and MSPs. Enter serial numbers (typed, pasted, from a
 
 ## How to work on it
 
-- App-only work: open `Checkpoint.xcodeproj`. It builds against the published JTKit. Releases are built from it too.
+- App-only work: open `Checkpoint.xcodeproj`. It builds against the published JTKit. Releases are built from it only.
 - Anything that changes JTKit: use `~/Developer/Apps.xcworkspace`, which builds every app against the local JTKit.
 - Never have Checkpoint open in both at the same time.
 - A planned feature (ROADMAP.md) starts only with the owner's go-ahead.
