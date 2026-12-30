@@ -1,6 +1,6 @@
 # Checkpoint roadmap
 
-Ideas and follow-ups that need Jordy’s go before they’re built. Each says why it waits.
+Ideas and follow-ups that need the owner’s go-ahead before they’re built. Each says why it waits.
 
 ## Session caches
 
