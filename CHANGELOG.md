@@ -7,16 +7,16 @@
 - With All Connections, a device found on one connection while another couldn’t be read is no longer reported as a mismatch or as consistent. The inspector names the connection that couldn’t be read, and Look Up Failed Again reads it again.
 - A device moved from Jamf Pro to another service is no longer reported as assigned to the Jamf Pro connection it left.
 - Look Up Failed Again, and the refresh after an action, no longer report a device as not being in any Apple organization when its organization couldn’t be read.
-- When Intune or Jamf Pro holds two records for one serial number, the one heard from last is shown. The other is in the inspector under “Another Record on …”, where it can be deleted, and is never part of Remove Stale Records. The Device menu lists it under Remove Another Record, with its connection and last contact. The filter for these devices is now “More than one MDM record”.
+- When Intune or Jamf Pro holds two records for one serial number, the one heard from last is shown. The other is in the inspector under “Another Record on …”, where it can be deleted, and is never part of Remove Stale Records. The Device menu has it under Remove Another Record. The filter for these devices is now “More than one MDM record”.
 
 **Apple data**
 
-- A lookup of fewer than 15 devices, or Look Up Failed Again for as many, asks Apple again when the organization was last read more than 5 minutes earlier. The status bar says when the results come from an earlier read.
+- A lookup or Look Up Failed Again of fewer than 15 devices asks Apple again when the organization was last read more than 5 minutes earlier. The status bar says when the results come from an earlier read.
 - The refresh after an action no longer replaces a device’s Apple data with an older read, or brings back a device Apple no longer holds.
 
 **Commands and actions**
 
-- A command to Jamf Pro, Jamf School or Intune that got a server error, timed out or lost its connection is shown as “Not Confirmed” instead of “Couldn’t Send”: it may have been sent, so check the device before sending it again. The status bar shows it with a warning symbol; a failed action now has a red cross.
+- A command to Jamf Pro, Jamf School or Intune that got a server error, timed out or lost its connection is shown as “Not Confirmed” instead of “Couldn’t Send”: it may have been sent, so check the device before sending it again. It has a warning symbol; a failed action has a red cross.
 - After a Lost Mode command that failed or wasn’t confirmed, the device’s Lost Mode state is unknown until it’s looked up again.
 - After a connection or Apple organization is changed to another server or account, devices looked up before the change take no Apple action and aren’t read in the inspector until you look them up again, also after Undo Clear. Details read before the change are no longer shown.
 - The confirmation for deleting another record of a device says which record it is, with its last contact, and that the current record stays.

@@ -205,15 +205,16 @@ struct AppleReadsAfterEditTests {
         #expect(!model.readsRefusedAfterEdit(report))
     }
 
-    @Test("An answer that was on its way during the edit is refused and not kept, also after a new lookup started")
-    func inFlight() async throws {
+    @Test("An answer or error that was on its way during the edit is refused and not kept, also after a new lookup started",
+          arguments: [200, 403])
+    func inFlight(status: Int) async throws {
         let reached = Locked(false), released = Locked(false)
         let harness = AppleHarness(appleServer { request in
             guard request.path.hasPrefix("/v1/orgDevices/AAA111") else { return nil }
             reached.withLock { $0 = true }
             let deadline = Date().addingTimeInterval(10)
             while !released.value, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-            return .json(403, "{}")
+            return .json(status, #"{"data":{"type":"activationLockStatus","id":"X","attributes":{"isLocked":true,"lockType":"USER"}}}"#)
         })
         let model = harness.model
         let report = try AppleHarness.device("AAA111")
